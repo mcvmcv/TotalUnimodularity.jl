@@ -1622,48 +1622,57 @@ Schrijver, *Theory of Linear and Integer Programming*, Theorem 20.3, Case 4.
 function _find_epsilon(A::Matrix{Int}, R_rows::Vector{Int}, K_cols::Vector{Int})::Tuple{Bool, Int}
     m, n = size(A)
 
-    A4 = A[R_rows, K_cols]
-    nz = findfirst(!iszero, A4)
-    if nz !== nothing
-        return (true, A4[nz])
+    for j in K_cols, i in R_rows
+        A[i, j] != 0 && return (true, A[i, j])
     end
 
-    sources = R_rows
-    targets = m .+ K_cols
-    target_set = Set(targets)
-
-    visited = Dict{Int, Union{Nothing, Tuple{Int,Int}}}()
-    for s in sources
-        visited[s] = nothing
+    # Breadth-first search from all of R at once; rows are nodes i, columns
+    # nodes m + j. Each node is expanded by scanning its own row or column.
+    seen      = falses(m + n)
+    pred      = zeros(Int, m + n)        # 0 for the rows of R
+    predval   = zeros(Int, m + n)        # entry of A on the edge from pred
+    is_target = falses(n)
+    is_target[K_cols] .= true
+    queue = Vector{Int}(undef, m + n)
+    tail = 0
+    for r in R_rows
+        seen[r] && continue
+        seen[r] = true
+        queue[tail += 1] = r
     end
-    queue = copy(sources)
-    found_target = nothing
-
-    while !isempty(queue) && found_target === nothing
-        v = popfirst!(queue)
-        for i in 1:m, j in 1:n
-            A[i, j] == 0 && continue
-            r_v, c_v = i, m + j
-            next = v == r_v ? c_v : (v == c_v ? r_v : nothing)
-            next === nothing && continue
-            next in keys(visited) && continue
-            visited[next] = (v, A[i, j])
-            if next in target_set
-                found_target = next
-                break
+    head = 0
+    found_target = 0
+    @inbounds while head < tail && found_target == 0
+        v = queue[head += 1]
+        if v <= m
+            for j in 1:n
+                (A[v, j] == 0 || seen[m + j]) && continue
+                seen[m + j] = true
+                pred[m + j] = v; predval[m + j] = A[v, j]
+                if is_target[j]
+                    found_target = m + j
+                    break
+                end
+                queue[tail += 1] = m + j
             end
-            push!(queue, next)
+        else
+            j = v - m
+            for i in 1:m
+                (A[i, j] == 0 || seen[i]) && continue
+                seen[i] = true
+                pred[i] = v; predval[i] = A[i, j]
+                queue[tail += 1] = i
+            end
         end
     end
 
-    found_target === nothing && return (false, 0)
+    found_target == 0 && return (false, 0)
 
     delta = 0
     v = found_target
-    while visited[v] !== nothing
-        parent, w = visited[v]
-        delta += w
-        v = parent
+    while pred[v] != 0
+        delta += predval[v]
+        v = pred[v]
     end
 
     mod4 = mod(delta, 4)

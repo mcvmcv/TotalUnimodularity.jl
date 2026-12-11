@@ -608,6 +608,53 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
         A3 = [1 0; 0 1]
         ok, _ = _find_epsilon(A3, [1], [2])
         @test !ok
+
+        # Against the search as first written, which scanned the whole
+        # matrix for the neighbours of each node. Both take neighbours in
+        # index order, so they find the same path.
+        function epsilon_reference(A, R, K)
+            m, n = size(A)
+            nz = findfirst(!iszero, A[R, K])
+            nz === nothing || return (true, A[R, K][nz])
+            targets = Set(m .+ K)
+            visited = Dict{Int, Any}(r => nothing for r in R)
+            queue = copy(R)
+            found = nothing
+            while !isempty(queue) && found === nothing
+                v = popfirst!(queue)
+                for i in 1:m, j in 1:n
+                    A[i, j] == 0 && continue
+                    next = v == i ? m + j : (v == m + j ? i : nothing)
+                    (next === nothing || haskey(visited, next)) && continue
+                    visited[next] = (v, A[i, j])
+                    if next in targets
+                        found = next
+                        break
+                    end
+                    push!(queue, next)
+                end
+            end
+            found === nothing && return (false, 0)
+            delta = 0
+            v = found
+            while visited[v] !== nothing
+                v, w = visited[v][1], visited[v][2]
+                delta += w
+            end
+            (true, mod(delta, 4) == 1 ? 1 : -1)
+        end
+        rng = MersenneTwister(17)
+        checked = 0
+        for _ in 1:1000
+            p = 0.15 + 0.4rand(rng)
+            A = [rand(rng) < p ? rand(rng, (-1, 1)) : 0
+                 for _ in 1:rand(rng, 2:8), _ in 1:rand(rng, 2:8)]
+            R = sort!(unique(rand(rng, 1:size(A, 1), rand(rng, 1:3))))
+            K = sort!(unique(rand(rng, 1:size(A, 2), rand(rng, 1:3))))
+            @test _find_epsilon(A, R, K) == epsilon_reference(A, R, K)
+            checked += all(iszero, A[R, K])
+        end
+        @test checked > 50          # the path search itself was exercised
     end
 
     @testset "_camion_violation" begin
