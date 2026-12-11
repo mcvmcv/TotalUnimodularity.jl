@@ -41,6 +41,11 @@ const F_2 = [1 1 1 1 1
              1 0 0 1 1
              1 1 0 0 1]
 
+# Private copies for _is_special_matrix. The exported F_1 and F_2 are plain
+# arrays, which a user can write to; the test must not depend on them.
+const _F_1 = copy(F_1)
+const _F_2 = copy(F_2)
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Internal helpers
 # ──────────────────────────────────────────────────────────────────────────────
@@ -82,6 +87,7 @@ const _PERMS5 = _permutations(5)
 # enumerated; each complete match then gets the sign check.
 function _is_sign_and_permutation_equivalent(M::Matrix{Int}, target::Matrix{Int})
     n = 5
+    @assert size(M) == size(target) == (n, n)
     row_signs = zeros(Int, n)
     col_signs = zeros(Int, n)
     queue = Vector{Tuple{Int,Int}}(undef, 2n)
@@ -167,10 +173,10 @@ function _is_special_matrix(M::Matrix{Int})
     # (sort on a Vector: sort(::NTuple) needs Julia ≥ 1.12.)
     row_abs_sums = sort!([sum(abs, @view M[i,:]) for i in 1:5])
     if row_abs_sums == [3,3,3,3,3]
-        _is_sign_and_permutation_equivalent(M, F_1) && return true
+        _is_sign_and_permutation_equivalent(M, _F_1) && return true
     end
     if row_abs_sums == [3,3,3,3,5]
-        _is_sign_and_permutation_equivalent(M, F_2) && return true
+        _is_sign_and_permutation_equivalent(M, _F_2) && return true
     end
     return false
 end
@@ -400,11 +406,56 @@ are outside {-1, 0, 1}.
 function _reduce(M::Matrix{Int})::Tuple{Bool, Matrix{Int}}
     all(m -> m in (-1, 0, 1), M) || return (false, M)
     while true
-        N = _drop_trivial_vectors(_drop_trivial_vectors(M, 1), 2)
-        N = _drop_dependent_vectors(N)
-        size(N) == size(M) && return (true, M)     # nothing was dropped
-        M = N
+        rows, cols = _peel_trivial(M)
+        N = all(rows) && all(cols) ? M : M[rows, cols]
+        R = _drop_dependent_vectors(N)
+        size(R) == size(N) && return (true, N)     # no duplicates: N is reduced
+        M = R                                      # dropping one can make another trivial
     end
+end
+
+# Masks of the rows and columns of M that are left after removing trivial
+# rows and columns (at most one nonzero) until none remains. Removing one can
+# make another trivial — a long chain peels one end at a time — so this keeps
+# the nonzero count of every live row and column and a worklist of those that
+# have dropped to at most one, instead of rescanning M after each removal.
+# The result does not depend on the order of removal.
+function _peel_trivial(M::Matrix{Int})::Tuple{BitVector, BitVector}
+    m, n = size(M)
+    rows = trues(m); cols = trues(n)
+    rcount = zeros(Int, m); ccount = zeros(Int, n)
+    @inbounds for j in 1:n, i in 1:m
+        if M[i, j] != 0
+            rcount[i] += 1; ccount[j] += 1
+        end
+    end
+    work = Int[]                         # rows as i, columns as -j
+    for i in 1:m; rcount[i] <= 1 && push!(work, i); end
+    for j in 1:n; ccount[j] <= 1 && push!(work, -j); end
+    @inbounds while !isempty(work)
+        v = pop!(work)
+        if v > 0
+            rows[v] || continue
+            rows[v] = false
+            rcount[v] == 0 && continue
+            for j in 1:n                 # its one live nonzero
+                (cols[j] && M[v, j] != 0) || continue
+                (ccount[j] -= 1) == 1 && push!(work, -j)
+                break
+            end
+        else
+            j = -v
+            cols[j] || continue
+            cols[j] = false
+            ccount[j] == 0 && continue
+            for i in 1:m
+                (rows[i] && M[i, j] != 0) || continue
+                (rcount[i] -= 1) == 1 && push!(work, i)
+                break
+            end
+        end
+    end
+    rows, cols
 end
 
 # Find connected components of the support bipartite graph of M

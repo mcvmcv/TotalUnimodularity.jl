@@ -20,6 +20,23 @@ include("test_cmr.jl")
          @test !is_totally_unimodular([1 0 0 1; 1 0 1 0; 1 1 0 0; 1 1 1 1]; algorithm = :naive)
      end  
 
+    # The package keeps its own copies of the special matrices: writing to
+    # the exported arrays must not change any answer.
+    @testset "F_1 and F_2 can be written to" begin
+        for F in (F_1, F_2)
+            orig = copy(F)
+            try
+                F[1, 1] = 1 - F[1, 1]
+                for alg in (:decomposition, :exhaustive, :naive)
+                    @test is_totally_unimodular(orig; algorithm = alg)
+                end
+                @test TotalUnimodularity._is_special_matrix(orig)
+            finally
+                F .= orig
+            end
+        end
+    end
+
     @testset "is_totally_unimodular" begin
         @test is_totally_unimodular(Matrix{Int}(I, 3, 3))
         @test is_totally_unimodular(F_1)

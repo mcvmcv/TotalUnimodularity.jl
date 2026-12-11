@@ -129,6 +129,36 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
         ok, N = _reduce([1 0 1; 1 0 1; 0 1 1])
         @test ok
         @test size(N, 1) < 3
+
+        # A chain peels from its ends all the way down.
+        bidiag = [(j == i || j == i + 1) ? 1 : 0 for i in 1:40, j in 1:40]
+        ok, N = _reduce(bidiag)
+        @test ok && isempty(N)
+
+        # The result is reduced, and is what removing trivial and duplicate
+        # rows and columns one round at a time arrives at.
+        function reduce_by_rounds(M)
+            while true
+                N = _drop_trivial_vectors(_drop_trivial_vectors(M, 1), 2)
+                N = _drop_dependent_cols(_drop_dependent_rows(N))
+                size(N) == size(M) && return M
+                M = N
+            end
+        end
+        rng = MersenneTwister(15)
+        for _ in 1:500
+            p = 0.1 + 0.5rand(rng)
+            M = [rand(rng) < p ? rand(rng, (-1, 1)) : 0
+                 for _ in 1:rand(rng, 1:9), _ in 1:rand(rng, 1:9)]
+            ok, N = _reduce(M)
+            @test ok
+            @test size(N) == size(reduce_by_rounds(M))
+            @test all(r -> count(!iszero, r) >= 2, eachrow(N))
+            @test all(c -> count(!iszero, c) >= 2, eachcol(N))
+            @test _drop_dependent_cols(_drop_dependent_rows(N)) === N
+            @test is_totally_unimodular(N; algorithm = :naive) ==
+                  is_totally_unimodular(M; algorithm = :naive)
+        end
     end
 
     @testset "_all_columns_few_nonzeros" begin
