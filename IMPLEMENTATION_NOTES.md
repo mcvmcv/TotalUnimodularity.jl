@@ -20,6 +20,17 @@ nothing on failure (`(false, (M, M, M, M))`); a `Union{Nothing, T}` return
 is just as stable for the compiler and cannot be misread (December 2026,
 issue #20).
 
+### Source layout
+`src/TotalUnimodularity.jl` holds the exports, the includes and the
+precompile workload. The code is in one file per layer: `special.jl` (F_1,
+F_2 and their recognition), `linalg.jl` (exact rank and determinant),
+`reduce.jl` (reduction, components), `network.jl` (Theorem 20.1),
+`sums.jl` (the public sums and the pivot), `separations.jl` (2- and
+3-separation searches), `filters.jl` (short cycles, Camion's test),
+`oracles.jl` (the exponential tests and `_decompose`) and
+`decomposition.jl` (`is_totally_unimodular` and the recursion). It was one
+2,700-line file until December 2026.
+
 ### Options are passed down, not global
 How the decomposition runs is an `_Options` value handed down the recursion:
 `exhaustive` (the `:exhaustive` route) and `partition_max_dim` (the size
