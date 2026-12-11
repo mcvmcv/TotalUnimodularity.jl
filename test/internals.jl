@@ -7,11 +7,9 @@ import TotalUnimodularity: _tu_partition, _gf2_rank_capped, _find_two_separation
                             _is_special_matrix, _drop_trivial_vectors,
                             _drop_dependent_rows, _drop_dependent_cols,
                             _drop_dependent_vectors, _reduce,
-                            _all_columns_few_nonzeros,
-                            _is_network_matrix_few_nonzeros,
-                            _find_disconnected_gi,
+                            _NetWork, _block_columns!, _find_disconnected_gi,
                             _compute_w_sets, _build_h, _is_bipartite, _is_network_matrix,
-                            _split_submatrices, _decompose, _extract_rank1,
+                            _decompose, _extract_rank1,
                             _find_epsilon, _det_int!, _camion_violation
 
 # Known network matrix with ≥3 nonzeros per column
@@ -23,6 +21,8 @@ const M3 = [1  1  1  1  1  1  0  0  0  0  0  0  0  0  0  0  0  0  0  0
             0  0  0  1  1  1  0  0  1  1  1  0  1  1  1  1  1  1  1  1
             0  0  0  0  1  0  0  0  0  1  0  0  0  1  0  0  1  0  1  0
             0  0  0  0  0  1  0  0  0  0  1  0  0  0  1  0  0  1  0  1]
+include("network_reference.jl")
+
 const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
 
 
@@ -161,132 +161,168 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
         end
     end
 
-    @testset "_all_columns_few_nonzeros" begin
-        @test _all_columns_few_nonzeros([1 0; 0 1; 1 0])
-        @test !_all_columns_few_nonzeros(F_1)
-        @test !_all_columns_few_nonzeros(F_2)
-        @test _all_columns_few_nonzeros(network_matrix)
-        @test _all_columns_few_nonzeros([1 1 0 0; -1 0 1 0; 0 -1 0 1; 0 0 -1 -1])
-    end
-
-    @testset "_is_network_matrix_few_nonzeros" begin
+    @testset "network test: at most two nonzeros per column" begin
         # Network matrices
-        @test _is_network_matrix_few_nonzeros(network_matrix)
-        @test _is_network_matrix_few_nonzeros([1 1 0 0; -1 0 1 0; 0 -1 0 1; 0 0 -1 -1])
+        @test _is_network_matrix(network_matrix)
+        @test _is_network_matrix([1 1 0 0; -1 0 1 0; 0 -1 0 1; 0 0 -1 -1])
         # Identity matrix — each column has one nonzero, trivially network
-        @test _is_network_matrix_few_nonzeros(Matrix{Int}(I, 3, 3))
+        @test _is_network_matrix(Matrix{Int}(I, 3, 3))
         # Non-network: rows 1 and 2 must get different colours (same-sign
         # column) and equal ones (opposite-sign column); det = -2.
-        @test !_is_network_matrix_few_nonzeros([1 1; 1 -1])
+        @test !_is_network_matrix([1 1; 1 -1])
         # Odd cycle of same-sign columns
-        @test !_is_network_matrix_few_nonzeros([1 1 0; 1 0 1; 0 1 1])
+        @test !_is_network_matrix([1 1 0; 1 0 1; 0 1 1])
+        # Degenerate shapes
+        @test _is_network_matrix(zeros(Int, 0, 0))
+        @test _is_network_matrix(zeros(Int, 3, 0))
+        @test _is_network_matrix(zeros(Int, 0, 3))
+        @test _is_network_matrix(zeros(Int, 2, 2))
+    end
+
+    # Set up the whole of M as one block and look for a row i with G_i
+    # disconnected.
+    function disconnected_gi(M)
+        w = _NetWork(M)
+        rows = collect(1:size(M, 1))
+        _block_columns!(w, rows)
+        w, _find_disconnected_gi(w, rows)
+    end
+    # The components of G_i by its definition: rows other than i, adjacent
+    # when they share a column that is zero in row i.
+    function gi_components(M, i)
+        rows = setdiff(1:size(M, 1), i)
+        comp = Dict(r => r for r in rows)
+        for _ in rows, r in rows, s in rows
+            any(c -> M[i, c] == 0 && M[r, c] != 0 && M[s, c] != 0, 1:size(M, 2)) || continue
+            comp[r] = comp[s] = min(comp[r], comp[s])
+        end
+        sort!([sort!([r for r in rows if comp[r] == k]) for k in unique(values(comp))])
     end
 
     @testset "_find_disconnected_gi" begin
         # F_1: all G_i connected → not a network matrix
-        @test _find_disconnected_gi(F_1) === nothing
+        @test disconnected_gi(F_1)[2] === nothing
 
         # Row 1 is [1,1,0,0]. The columns that are zero in row 1 are column 3
         # (rows 2 and 4) and column 4 (rows 3 and 5), so G_1 has the
-        # components {2,4} and {3,5}.
+        # components {2,4} and {3,5}. No other G_i is disconnected.
         M = [1 1 0 0; 1 0 1 0; 1 0 0 1; 0 1 1 0; 0 1 0 1]
-        i, components, orig = _find_disconnected_gi(M)
+        _, (i, components) = disconnected_gi(M)
         @test i == 1
-        @test orig == [2, 3, 4, 5]
-        @test sort([sort(orig[c]) for c in components]) == [[2, 4], [3, 5]]
+        @test sort!(sort!.(components)) == [[2, 4], [3, 5]]
 
-        # F_2: G_1 disconnected with 4 singleton components
-        result = _find_disconnected_gi(F_2)
-        @test result !== nothing
-        i, components, orig = result
+        # F_2: only G_1 is disconnected, with 4 singleton components
+        _, (i, components) = disconnected_gi(F_2)
         @test i == 1
         @test length(components) == 4
 
-        result = _find_disconnected_gi(M3)
-        @test result !== nothing
-        i, components, orig = result
-        @test i == 3
-        @test length(components) == 2
+        # Whatever row is chosen, the components are those of its G_i, and
+        # `nothing` means no row has a disconnected G_i.
+        rng = MersenneTwister(16)
+        for _ in 1:500
+            p = 0.15 + 0.4rand(rng)
+            M = [rand(rng) < p ? rand(rng, (-1, 1)) : 0
+                 for _ in 1:rand(rng, 3:9), _ in 1:rand(rng, 2:9)]
+            _, found = disconnected_gi(M)
+            if found === nothing
+                @test all(i -> length(gi_components(M, i)) <= 1, 1:size(M, 1))
+            else
+                i, components = found
+                @test length(components) > 1
+                @test sort!(sort!.(components)) == gi_components(M, i)
+            end
+        end
+
+        # A banded matrix is split near the middle, not one row at a time.
+        band = [(j <= i < j + 3) ? 1 : 0 for i in 1:100, j in 1:98]
+        _, (i, components) = disconnected_gi(band)
+        @test maximum(length, components) <= 75
     end
 
     @testset "_compute_w_sets" begin
-        # Use F_2 where G_1 is disconnected
-        result = _find_disconnected_gi(F_2)
-        i, components, orig = result
+        # F_2, where G_1 is disconnected with the components {2}, …, {5}
+        w, (i, components) = disconnected_gi(F_2)
+        Ws, U = _compute_w_sets(w, i, components)
+        # W = support of row 1 = all columns, so positions in W are columns.
+        # Row 2 of F_2 = [1,1,1,0,0] → W_2 = {1,2,3}; row 3 = [1,0,1,1,0] →
+        # W_3 = {1,3,4}. U_k = W_j for a singleton component.
+        k2 = findfirst(==([2]), components)
+        k3 = findfirst(==([3]), components)
+        @test Ws[k2] == [BitSet([1, 2, 3])] && U[k2] == BitSet([1, 2, 3])
+        @test Ws[k3] == [BitSet([1, 3, 4])] && U[k3] == BitSet([1, 3, 4])
+        @test all(iszero, w.pos)             # the workspace is left clean
 
-        W, W_rows, U = _compute_w_sets(F_2, i, components, orig)
-
-        # W = support of row 1 of F_2 = [1,1,1,1,1] → all columns
-        @test W == Set(1:5)
-
-        # Each W_j should be W ∩ support of row j
-        # Row 2 of F_2 = [1,1,1,0,0] → support = {1,2,3} → W_2 = {1,2,3}
-        @test W_rows[2] == Set([1,2,3])
-        # Row 3 of F_2 = [1,0,1,1,0] → support = {1,3,4} → W_3 = {1,3,4}
-        @test W_rows[3] == Set([1,3,4])
-
-        # U_k = W_j for singleton components
-        # Component 1 = [1] → orig[1] = 2 → U[1] = W_rows[2] = {1,2,3}
-        @test U[1] == Set([1,2,3])
-    end    
-
-    @testset "_build_h" begin
-        result = _find_disconnected_gi(F_2)
-        i, components, orig = result
-        W, W_rows, U = _compute_w_sets(F_2, i, components, orig)
-        h = _build_h(components, orig, W_rows, U)
-
-        # H should be bipartite for F_2 to pass the network matrix test
-        # (F_2 IS a network matrix so H must be bipartite)
-        @test !_is_bipartite(h)
-        @test length(h) == 4  # 4 components
-        @test sum(length, h) == 2 * 6  # 6 edges
-
-        # H for M3 should be bipartite (M3 is a network matrix)
-        result = _find_disconnected_gi(M3)
-        i, components, orig = result
-        W, W_rows, U = _compute_w_sets(M3, i, components, orig)
-        h = _build_h(components, orig, W_rows, U)
-        @test _is_bipartite(h)
+        # Positions are within the support of row i; rows that miss W are
+        # left out, and U_k is the union over the component.
+        M = [0 1 0 1 1; 1 1 0 0 0; 1 0 0 1 0; 0 0 1 0 0; 0 0 1 0 1]
+        w = _NetWork(M)
+        Ws, U = _compute_w_sets(w, 1, [[2, 3], [4, 5]])
+        @test Ws[1] == [BitSet([1]), BitSet([2])] && U[1] == BitSet([1, 2])
+        @test Ws[2] == [BitSet([3])] && U[2] == BitSet([3])
     end
 
-    @testset "_split_submatrices" begin
-        result = _find_disconnected_gi(F_2)
-        i, components, orig = result
-        submatrices = _split_submatrices(F_2, i, components, orig)
+    @testset "_build_h" begin
+        w, (i, components) = disconnected_gi(F_2)
+        h = _build_h(_compute_w_sets(w, i, components)...)
+        # F_2 is not a network matrix: H is a complete graph on 4 components
+        @test !_is_bipartite(h)
+        @test length(h) == 4
+        @test sum(length, h) == 2 * 6  # 6 edges
 
-        # Should have one submatrix per component
-        @test length(submatrices) == length(components)
+        # M3 is a network matrix: H is bipartite for whichever row is chosen
+        w, (i, components) = disconnected_gi(M3)
+        @test _is_bipartite(_build_h(_compute_w_sets(w, i, components)...))
+    end
 
-        # Each submatrix should contain row i plus one row per component member
-        for (k, component) in enumerate(components)
-            @test size(submatrices[k], 1) == 1 + length(component)
+    @testset "_is_network_matrix against the reference implementation" begin
+        ref = NetworkReference._is_network_matrix
+        rng = MersenneTwister(18)
+        function rand_network(k, n)
+            parent = [0; [rand(rng, 1:v-1) for v in 2:k+1]]
+            depth = zeros(Int, k + 1)
+            for v in 2:k+1; depth[v] = depth[parent[v]] + 1; end
+            A = zeros(Int, k, n)
+            for j in 1:n
+                u, v = rand(rng, 1:k+1), rand(rng, 1:k+1)
+                while u != v
+                    if depth[u] >= depth[v]; A[u-1, j] += 1; u = parent[u]
+                    else; A[v-1, j] -= 1; v = parent[v]; end
+                end
+            end
+            A
         end
-
-        # First row of each submatrix should be row i of F_2
-        for Mk in submatrices
-            @test Mk[1, :] == F_2[i, :]
+        scramble(M) = M[randperm(rng, size(M, 1)), randperm(rng, size(M, 2))] .*
+                      rand(rng, (-1, 1), size(M, 1)) .* rand(rng, (-1, 1), 1, size(M, 2))
+        yes = no = 0
+        for t in 1:3000
+            M = if t % 3 == 0
+                p = 0.1 + 0.5rand(rng)
+                [rand(rng) < p ? rand(rng, (-1, 1)) : 0
+                 for _ in 1:rand(rng, 1:10), _ in 1:rand(rng, 1:10)]
+            else
+                N = scramble(rand_network(rand(rng, 2:14), rand(rng, 2:16)))
+                rand(rng) < 0.3 && (N = Matrix{Int}(N'))
+                rand(rng) < 0.3 && (N = scramble(one_sum(N, rand_network(3, 4))))
+                for _ in 1:rand(rng, (0, 0, 1, 2))
+                    k = rand(rng, 1:length(N))
+                    N[k] = rand(rng, setdiff(-1:1, N[k]))
+                end
+                N
+            end
+            r = _is_network_matrix(M)
+            @test r == ref(M)
+            r ? (yes += 1) : (no += 1)
         end
-
-        # Test with M3
-        result = _find_disconnected_gi(M3)
-        i, components, orig = result
-        submatrices = _split_submatrices(M3, i, components, orig)
-        @test length(submatrices) == length(components)
-        for (k, component) in enumerate(components)
-            @test size(submatrices[k], 1) == 1 + length(component)
+        @test yes > 500 && no > 500
+        # Larger network matrices, where the choice of row matters
+        for _ in 1:30
+            M = scramble(rand_network(rand(rng, 30:60), rand(rng, 40:90)))
+            @test _is_network_matrix(M)
+            @test ref(M)
+            k = rand(rng, findall(!iszero, M)); M[k] = -M[k]
+            @test _is_network_matrix(M) == ref(M)
         end
-        for Mk in submatrices
-            @test Mk[1, :] == M3[i, :]
-        end
-        # dropping zero columns keeps the rows and every nonzero
-        for (Mk, Dk) in zip(submatrices, _split_submatrices(M3, i, components, orig;
-                                                              drop_zero_columns = true))
-            @test size(Dk, 1) == size(Mk, 1)
-            @test all(j -> any(!iszero, Dk[:, j]), 1:size(Dk, 2))
-            @test Dk == Mk[:, [any(!iszero, Mk[:, j]) for j in 1:size(Mk, 2)]]
-        end
-    end    
+    end
 
     @testset "_is_network_matrix" begin
         # Known network matrices

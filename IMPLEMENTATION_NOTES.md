@@ -446,8 +446,7 @@ implementation on 60,000 random matrices):
   one clique per column, to ask whether it is connected. Rows are adjacent
   in G_i when they share a column that is zero in row i, so a search that
   alternates between rows and such columns on precomputed supports gives
-  the components in O(nnz) per i. The function returns
-  `(i, components, orig)`; the graph is gone.
+  the components in O(nnz) per i. The graph is gone.
 - Case 1 (all columns ≤ 2 nonzeros) built the row graph and called
   `Graphs.is_bipartite`. Bipartiteness of that graph is a 2-colouring
   constraint per column — different colours for a same-sign pair, equal for
@@ -467,6 +466,42 @@ Graphs.jl was no longer needed, and neither was Combinatorics.jl (the naive
 checker steps through subsets with `_next_combination!`, the special-matrix
 test uses a fixed list of the 120 permutations of 1:5). Dropping both took
 `using TotalUnimodularity` from 0.8 s to 0.1 s.
+
+### Network test on row lists, split for balance (December 2026)
+The version above still recursed on dense copies of the M_k and took the
+first row i whose G_i is disconnected. On a banded matrix that row is
+always near one end: an interval matrix with columns of three consecutive
+ones gives the components {1} and {3, …, m}, so the recursion was m deep
+and copied an O(m·n) matrix at every level — cubic (2.9 s for m = 1600).
+Three changes, issue #16:
+
+- A block is a list of rows of M, examined through the row supports of M,
+  which are computed once (`_NetWork`). What depends on the block — the
+  nonzeros of each column on its rows and the rows of each column — is
+  rebuilt per block in time proportional to the nonzeros of the block
+  (`_block_columns!`). Nothing is copied, and zero columns drop out by
+  themselves.
+- `_find_disconnected_gi` tries a few rows spread over the block and keeps
+  the one whose largest component is smallest, as `_find_two_separation`
+  does for its pivots; only if none disconnects the block does it try
+  every row. Any row with a disconnected G_i is valid for the theorem.
+- The blocks still to be tested wait on a stack, so there is no recursion
+  to overflow on a tall matrix.
+
+The W sets are numbered by position in the support of row i and kept only
+where nonempty, so they are as small as that row. The interval matrix with
+m = 1600 takes 3 ms in the network test. The first version is kept as
+`test/network_reference.jl`, and the tests compare the two on 3,000 random
+matrices.
+
+### Reduction with a worklist (December 2026)
+`_reduce` dropped all trivial rows and columns, then all duplicates, copied
+the matrix and started again until nothing changed. A chain peels from its
+ends, a constant number of rows per round, so that was cubic: 10 s for a
+2000×2000 bidiagonal matrix, all of it in the reduction. `_peel_trivial`
+keeps the nonzero count of every live row and column and a worklist of
+those at one or zero, so the whole peel is one pass and one copy (5 ms on
+that matrix). The duplicate pass alternates with it as before. Issue #15.
 
 ### Special-matrix test derives the column permutation
 `_is_sign_and_permutation_equivalent` tried every pair of row and column

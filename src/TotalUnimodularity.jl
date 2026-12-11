@@ -508,44 +508,98 @@ function _bipartite_components(M::Matrix{Int})
     [(comp_rows[k], comp_cols[k]) for k in 1:n_comps]
 end
 
-# Return true if all columns of M have at most 2 nonzeros.
-_all_columns_few_nonzeros(M::Matrix{Int}) =
-    all(j -> count(!iszero, @view M[:, j]) <= 2, 1:size(M, 2))
+# Workspace of _is_network_matrix. The test works on blocks of M: a set of
+# rows, with the columns that are nonzero on them. The supports of the rows
+# never change, so they are computed once; what depends on the block — the
+# number of nonzeros of each column on its rows and the rows of each column —
+# is rebuilt for each block by _block_columns!, in time proportional to the
+# nonzeros of the block. The arrays indexed by row or column have the size
+# of M and are shared by all blocks; each block resets the entries it used.
+struct _NetWork
+    M::Matrix{Int}
+    row_sup::Vector{Vector{Int}}         # support of each row of M
+    cols::Vector{Int}                    # columns of the block
+    cnt::Vector{Int}                     # column => nonzeros on the block's rows
+    ptr::Vector{Int}                     # column => start of its rows in col_rows
+    col_rows::Vector{Int}                # rows of each column, one list after another
+    seen_row::Vector{Bool}
+    seen_col::Vector{Bool}
+    queue::Vector{Int}                   # rows reached, component by component
+    ends::Vector{Int}                    # end of each component in queue
+    parent::Vector{Int}                  # union-find over the rows (Case 1)
+    parity::Vector{Int}                  # colour relative to parent
+    pos::Vector{Int}                     # column => position in W, 0 if not in W
+end
+function _NetWork(M::Matrix{Int})
+    m, n = size(M)
+    _NetWork(M, [findall(!iszero, @view M[r, :]) for r in 1:m], Int[], zeros(Int, n),
+             zeros(Int, n), Int[], zeros(Bool, m), zeros(Bool, n), Vector{Int}(undef, m),
+             Int[], zeros(Int, m), zeros(Int, m), zeros(Int, n))
+end
 
-# Case 1: test if M is a network matrix when all columns have ≤2 nonzeros.
+# Set up the columns of the block with rows `rows`: w.cols, w.cnt and the
+# rows of each column c, w.col_rows[w.ptr[c] : w.ptr[c] + w.cnt[c] - 1].
+# Returns the largest number of nonzeros of a column. _clear_block! undoes it.
+function _block_columns!(w::_NetWork, rows::Vector{Int})::Int
+    cols, cnt, ptr, col_rows, row_sup = w.cols, w.cnt, w.ptr, w.col_rows, w.row_sup
+    empty!(cols)
+    @inbounds for r in rows, c in row_sup[r]
+        (cnt[c] += 1) == 1 && push!(cols, c)
+    end
+    total = 0; most = 0
+    @inbounds for c in cols
+        ptr[c] = total + 1
+        total += cnt[c]
+        most = max(most, cnt[c])
+        cnt[c] = 0                       # counts up again as the rows are filled in
+    end
+    resize!(col_rows, total)
+    @inbounds for r in rows, c in row_sup[r]
+        col_rows[ptr[c] + cnt[c]] = r
+        cnt[c] += 1
+    end
+    most
+end
+
+function _clear_block!(w::_NetWork)
+    @inbounds for c in w.cols
+        w.cnt[c] = 0
+    end
+end
+
+# Root of row x in the union-find structure, with path compression; after
+# the call parity[x] is the colour of x relative to the root.
+function _colour_root!(parent::Vector{Int}, parity::Vector{Int}, x::Int)::Int
+    root = x; p = 0
+    @inbounds while parent[root] != root
+        p ⊻= parity[root]; root = parent[root]
+    end
+    @inbounds while parent[x] != root && x != root
+        nxt = parent[x]; q = parity[x]
+        parent[x] = root; parity[x] = p
+        p ⊻= q; x = nxt
+    end
+    root
+end
+
+# Case 1: the block set up in `w` has at most two nonzeros in every column.
 # Let G be the graph on the rows in which a column with two nonzeros of the
 # same sign is an edge between its two rows, and one with opposite signs a
-# path of length 2 through a new vertex. M is a network matrix iff G is
-# bipartite, i.e. iff the rows can be 2-coloured so that same-sign columns
+# path of length 2 through a new vertex. The block is a network matrix iff G
+# is bipartite, i.e. iff the rows can be 2-coloured so that same-sign columns
 # join different colours and opposite-sign columns equal ones. That is
 # checked with a union-find structure carrying each row's colour relative to
 # its root, without building G.
-function _is_network_matrix_few_nonzeros(M::Matrix{Int})
-    m, n = size(M)
-    parent = collect(1:m)
-    parity = zeros(Int, m)               # colour relative to parent
-    function find(x)
-        root = x; p = 0
-        @inbounds while parent[root] != root
-            p ⊻= parity[root]; root = parent[root]
-        end
-        @inbounds while parent[x] != root && x != root   # path compression
-            nxt = parent[x]; q = parity[x]
-            parent[x] = root; parity[x] = p
-            p ⊻= q; x = nxt
-        end
-        root
+function _network_few_nonzeros(w::_NetWork, rows::Vector{Int})::Bool
+    M, parent, parity = w.M, w.parent, w.parity
+    @inbounds for r in rows
+        parent[r] = r; parity[r] = 0
     end
-    @inbounds for j in 1:n
-        i = 0; k = 0; cnt = 0
-        for r in 1:m
-            M[r, j] == 0 && continue
-            cnt += 1
-            cnt == 1 ? (i = r) : (k = r)
-        end
-        cnt == 2 || continue
-        differ = M[i, j] == M[k, j] ? 1 : 0
-        ri = find(i); rk = find(k)
+    @inbounds for c in w.cols
+        w.cnt[c] == 2 || continue
+        i = w.col_rows[w.ptr[c]]; k = w.col_rows[w.ptr[c] + 1]
+        differ = M[i, c] == M[k, c] ? 1 : 0
+        ri = _colour_root!(parent, parity, i); rk = _colour_root!(parent, parity, k)
         ci = parent[i] == i ? 0 : parity[i]      # relative to root, after compression
         ck = parent[k] == k ? 0 : parity[k]
         if ri == rk
@@ -555,155 +609,159 @@ function _is_network_matrix_few_nonzeros(M::Matrix{Int})
             parity[ri] = ci ⊻ ck ⊻ differ
         end
     end
-    return true
+    true
 end
 
-# Find the first row index i for which G_i is disconnected, where G_i is the
-# graph on the rows other than i in which two rows are adjacent when they
-# share a column that is zero in row i.
-# Returns (i, components, orig) or nothing if all G_i are connected. The
-# vertices of G_i are numbered 1..m-1 in row order, orig[v] is the row of
-# vertex v, and each component is a vector of vertices.
+# Components of G_i for row i of the block set up in `w`: the graph on the
+# other rows of the block in which two rows are adjacent when they share a
+# column that is zero in row i. On return w.queue holds the rows component
+# by component and w.ends where each component ends. Returns the number of
+# components and the size of the largest.
 #
-# G_i is never built: its components are found by a search that alternates
-# between rows and the columns that are zero in row i, on the supports of M.
-# Each column is expanded once, so one i costs O(nnz).
-function _find_disconnected_gi(M::Matrix{Int})
-    m, n = size(M)
-    m < 3 && return nothing                  # G_i has at most one vertex
-    row_cols = [findall(!iszero, @view M[r, :]) for r in 1:m]
-    col_rows = [findall(!iszero, @view M[:, c]) for c in 1:n]
-    seen_row = falses(m)
-    seen_col = falses(n)
-    queue = Vector{Int}(undef, m)
-
-    # Search from row `start`, appending the rows reached to queue[tail+1:end];
-    # returns the new tail.
-    function component!(i, start, tail)
-        head = tail
+# G_i is never built: the search alternates between rows and the columns
+# that are zero in row i. Each column is expanded once, so one i costs time
+# proportional to the nonzeros of the block.
+function _gi_components!(w::_NetWork, rows::Vector{Int}, i::Int)::Tuple{Int, Int}
+    M, row_sup, cnt, ptr, col_rows = w.M, w.row_sup, w.cnt, w.ptr, w.col_rows
+    seen_row, seen_col, queue, ends = w.seen_row, w.seen_col, w.queue, w.ends
+    @inbounds for r in rows
+        seen_row[r] = false
+    end
+    @inbounds for c in w.cols
+        seen_col[c] = M[i, c] != 0       # columns of row i are never crossed
+    end
+    seen_row[i] = true
+    empty!(ends)
+    tail = 0; largest = 0
+    @inbounds for start in rows
+        seen_row[start] && continue
+        head = from = tail
         seen_row[start] = true
         queue[tail += 1] = start
-        @inbounds while head < tail
+        while head < tail
             r = queue[head += 1]
-            for c in row_cols[r]
-                (seen_col[c] || M[i, c] != 0) && continue
+            for c in row_sup[r]
+                seen_col[c] && continue
                 seen_col[c] = true
-                for r2 in col_rows[c]
+                for q in ptr[c]:ptr[c]+cnt[c]-1
+                    r2 = col_rows[q]
                     seen_row[r2] && continue
                     seen_row[r2] = true
                     queue[tail += 1] = r2
                 end
             end
         end
-        tail
+        push!(ends, tail)
+        largest = max(largest, tail - from)
     end
+    length(ends), largest
+end
 
-    for i in 1:m
-        fill!(seen_row, false)
-        fill!(seen_col, false)
-        seen_row[i] = true
-        tail = component!(i, i == 1 ? 2 : 1, 0)
-        tail == m - 1 && continue            # G_i is connected
-        vertex(r) = r < i ? r : r - 1
-        components = [[vertex(queue[k]) for k in 1:tail]]
-        for r in 1:m
-            seen_row[r] && continue
-            from = tail
-            tail = component!(i, r, tail)
-            push!(components, [vertex(queue[k]) for k in from+1:tail])
-        end
-        return (i, components, [r for r in 1:m if r != i])
+# The components left in `w` by _gi_components!, as vectors of rows.
+_gi_component_lists(w::_NetWork) =
+    [w.queue[(k == 1 ? 1 : w.ends[k-1] + 1):w.ends[k]] for k in eachindex(w.ends)]
+
+# A row i of the block set up in `w` for which G_i is disconnected, with the
+# components of G_i, or `nothing` if G_i is connected for every row.
+#
+# Any such row will do for the test, but the recursion goes on with one
+# block per component, each with row i added, so a row that leaves one large
+# component and little else leads to a recursion as deep as the block has
+# rows (a banded matrix, taking the first row found, loses one row per
+# level). So a few rows spread over the block are tried first and the one
+# with the smallest largest component kept, stopping early at one that
+# leaves no component with more than three quarters of the rows. Only if
+# none of them disconnects the block are all rows tried in turn.
+function _find_disconnected_gi(w::_NetWork, rows::Vector{Int}
+                               )::Union{Nothing, Tuple{Int, Vector{Vector{Int}}}}
+    L = length(rows)
+    L < 3 && return nothing                  # G_i has at most one vertex
+    best = nothing
+    best_largest = L
+    tried = falses(L)
+    for f in (4, 2, 6, 1, 5, 3, 7)
+        k = clamp((f * L) ÷ 8, 1, L)
+        tried[k] && continue
+        tried[k] = true
+        p, largest = _gi_components!(w, rows, rows[k])
+        (p > 1 && largest < best_largest) || continue
+        best = (rows[k], _gi_component_lists(w))
+        best_largest = largest
+        4 * largest <= 3 * (L - 1) && break
     end
-    return nothing
+    best === nothing || return best
+    for k in 1:L
+        tried[k] && continue
+        p, _ = _gi_components!(w, rows, rows[k])
+        p > 1 && return (rows[k], _gi_component_lists(w))
+    end
+    nothing
 end
 
 """
-    _compute_w_sets(M, i, components, orig)
+    _compute_w_sets(w, i, components)
 
-Compute the sets W, W_rows and U used in the network matrix recognition
-algorithm (Case 2), given that G_i is disconnected.
+The sets of the network matrix recognition algorithm (Case 2) for a row `i`
+whose G_i is disconnected, with `components` the components of G_i as
+vectors of rows. With W the support of row `i`:
 
-- W = column indices where row `i` of `M` is nonzero
-- W_rows[j] = W ∩ support of row `j` (for j ≠ i)
-- U[k] = ∪{W_rows[j] | j ∈ components[k]}
+- W_j = W ∩ support of row j, for each row j ≠ i;
+- U_k = ∪{W_j | j ∈ components[k]}.
 
-# Arguments
-- `M`: The matrix being tested
-- `i`: The pivot row index (the row for which G_i is disconnected)
-- `components`: Connected components of G_i as vectors of vertex indices
-- `orig`: Mapping from vertex index to original row index in M
-
-# Returns
-`(W, W_rows, U)`, all as `BitSet`s: W, W_rows[j] for each row j (W_rows[i]
-is left empty) and U[k] for each component.
+Returns `(Ws, U)`, where `Ws[k]` holds the nonempty W_j of the rows of
+component k and `U[k]` is U_k, all as `BitSet`s of positions in the support
+of row `i` (so that their size goes with that row, not with the matrix).
+An empty W_j takes no part in the conditions that define H, see `_build_h`.
 
 # Reference
 Schrijver, *Theory of Linear and Integer Programming*, Chapter 20.
 """
-function _compute_w_sets(M::Matrix{Int}, i::Int,
-                          components::Vector{Vector{Int}},
-                          orig::Vector{Int})
-    m, n = size(M)
-
-    # W = support of row i
-    W = BitSet(c for c in 1:n if M[i, c] != 0)
-
-    # W_j = W ∩ support of row j, for each j ≠ i
-    W_rows = [j == i ? BitSet() : BitSet(c for c in W if M[j, c] != 0) for j in 1:m]
-
-    # U_k = union of W_j for all j in component k
-    U = Vector{BitSet}(undef, length(components))
-    for (k, component) in enumerate(components)
-        U_k = BitSet()
-        for v in component
-            union!(U_k, W_rows[orig[v]])
-        end
-        U[k] = U_k
+function _compute_w_sets(w::_NetWork, i::Int, components::Vector{Vector{Int}})
+    pos, row_sup = w.pos, w.row_sup
+    for (p, c) in enumerate(row_sup[i])
+        pos[c] = p
     end
-
-    return W, W_rows, U
+    Ws = [BitSet[] for _ in components]
+    U = [BitSet() for _ in components]
+    for (k, component) in enumerate(components), j in component
+        W_j = nothing
+        for c in row_sup[j]
+            pos[c] == 0 && continue
+            W_j === nothing && (W_j = BitSet())
+            push!(W_j, pos[c])
+        end
+        W_j === nothing && continue
+        push!(Ws[k], W_j)
+        union!(U[k], W_j)
+    end
+    for c in row_sup[i]
+        pos[c] = 0
+    end
+    Ws, U
 end
 
 """
-    _build_h(components, orig, W_rows, U)
+    _build_h(Ws, U)
 
-Build the graph H on components C_1,...,C_p of G_i, as adjacency lists.
+Build the graph H on the components C_1,...,C_p of G_i, as adjacency lists,
+from the sets of `_compute_w_sets`.
 
 Two components C_k and C_l are adjacent in H iff:
-- ∃ i ∈ C_k : U_k ⊄ W_i and U_k ∩ W_i ≠ ∅, and
-- ∃ j ∈ C_l : U_l ⊄ W_j and U_l ∩ W_j ≠ ∅
+- ∃ j ∈ C_k : U_l ⊄ W_j and U_l ∩ W_j ≠ ∅, and
+- ∃ j ∈ C_l : U_k ⊄ W_j and U_k ∩ W_j ≠ ∅
 
-# Arguments
-- `components`: Connected components of G_i
-- `orig`: Mapping from vertex index to original row index
-- `W_rows`: W_rows[j] = W ∩ support(row j)
-- `U`: Vector of sets, U[k] = ∪{W_rows[j] | j ∈ components[k]}
+A row with W_j = ∅ satisfies neither condition, and a component all of whose
+W_j are empty is adjacent to nothing, so only the others are compared.
 
 # Reference
 Schrijver, *Theory of Linear and Integer Programming*, Chapter 20.
 """
-function _build_h(components::Vector{Vector{Int}},
-                  orig::Vector{Int},
-                  W_rows::Vector{BitSet},
-                  U::Vector{BitSet})
-    p = length(components)
-    h = [Int[] for _ in 1:p]
-
-    for k in 1:p, l in k+1:p
-        # Check: ∃ i ∈ C_k such that U_l ⊄ W_i and U_l ∩ W_i ≠ ∅
-        k_ok = any(components[k]) do v
-            j = orig[v]
-            !issubset(U[l], W_rows[j]) && !isdisjoint(U[l], W_rows[j])
-        end
-        k_ok || continue
-
-        # Check: ∃ j ∈ C_l such that U_k ⊄ W_j and U_k ∩ W_j ≠ ∅
-        l_ok = any(components[l]) do v
-            j = orig[v]
-            !issubset(U[k], W_rows[j]) && !isdisjoint(U[k], W_rows[j])
-        end
-        l_ok || continue
-
+function _build_h(Ws::Vector{Vector{BitSet}}, U::Vector{BitSet})
+    h = [Int[] for _ in Ws]
+    active = [k for k in eachindex(Ws) if !isempty(Ws[k])]
+    crosses(k, l) = any(W_j -> !issubset(U[l], W_j) && !isdisjoint(U[l], W_j), Ws[k])
+    for (a, k) in enumerate(active), l in @view active[a+1:end]
+        (crosses(k, l) && crosses(l, k)) || continue
         push!(h[k], l)
         push!(h[l], k)
     end
@@ -735,37 +793,6 @@ function _is_bipartite(h::Vector{Vector{Int}})::Bool
 end
 
 """
-    _split_submatrices(M, i, components, orig)
-
-Extract submatrices M_1,...,M_p from `M`, where each M_k consists of:
-- Row `i` (the pivot row, i.e. the row for which G_i is disconnected)
-- All rows of `M` with index in component `k`
-
-# Arguments
-- `M`: The matrix being tested
-- `i`: The pivot row index
-- `components`: Connected components of G_i as vectors of vertex indices
-- `orig`: Mapping from vertex index to original row index in M
-
-# Reference
-Schrijver, *Theory of Linear and Integer Programming*, Chapter 20.
-"""
-function _split_submatrices(M::Matrix{Int}, i::Int,
-                             components::Vector{Vector{Int}},
-                             orig::Vector{Int}; drop_zero_columns::Bool = false)
-    [_component_submatrix(M, i, component, orig; drop_zero_columns) for component in components]
-end
-
-# The submatrix M_k of _split_submatrices for one component.
-function _component_submatrix(M::Matrix{Int}, i::Int, component::Vector{Int},
-                              orig::Vector{Int}; drop_zero_columns::Bool = false)
-    rows = [i; [orig[v] for v in component]]
-    drop_zero_columns || return M[rows, :]
-    cols = [j for j in 1:size(M, 2) if any(r -> M[r, j] != 0, rows)]
-    M[rows, cols]
-end
-
-"""
     _is_network_matrix(M)
 
 Test whether integer matrix `M` is a network matrix using the recursive
@@ -785,7 +812,13 @@ matrix if and only if the row graph G is bipartite.
 for which G_i is disconnected. If no such `i` exists, `M` is not a network
 matrix. Otherwise, build the graph H on the connected components of G_i —
 `M` is a network matrix if and only if H is bipartite and each submatrix
-M_k is a network matrix (recursively).
+M_k, made of row `i` and the rows of component k, is a network matrix.
+
+The submatrices are not copied out. A block is a list of rows of `M`, the
+blocks still to be tested wait on a stack instead of in a recursion (which
+could be as deep as `M` has rows), and each is examined through the row
+supports of `M` in time proportional to its nonzeros; see `_NetWork`.
+Columns that are zero on a block play no part in any step.
 
 # Arguments
 - `M::Matrix{Int}`: An integer matrix with entries in {-1, 0, 1}.
@@ -793,34 +826,38 @@ M_k is a network matrix (recursively).
 # Reference
 Schrijver, *Theory of Linear and Integer Programming*, Theorem 20.1.
 """
-function _is_network_matrix(M::Matrix{Int})
-    # Case 1: all columns have ≤2 nonzeros
-    if _all_columns_few_nonzeros(M)
-        return _is_network_matrix_few_nonzeros(M)
+function _is_network_matrix(M::Matrix{Int})::Bool
+    w = _NetWork(M)
+    blocks = [collect(1:size(M, 1))]
+    while !isempty(blocks)
+        rows = pop!(blocks)
+        if _block_columns!(w, rows) <= 2
+            # Case 1: all columns have ≤2 nonzeros
+            ok = _network_few_nonzeros(w, rows)
+            _clear_block!(w)
+            ok || return false
+            continue
+        end
+
+        # Case 2: some column has ≥3 nonzeros
+        found = _find_disconnected_gi(w, rows)
+        _clear_block!(w)
+
+        # All G_i connected → not a network matrix
+        found === nothing && return false
+
+        i, components = found
+        Ws, U = _compute_w_sets(w, i, components)
+
+        # H must be bipartite
+        _is_bipartite(_build_h(Ws, U)) || return false
+
+        # Each M_k remains to be tested.
+        for component in components
+            push!(blocks, push!(component, i))
+        end
     end
-
-    # Case 2: some column has ≥3 nonzeros
-    result = _find_disconnected_gi(M)
-
-    # All G_i connected → not a network matrix
-    result === nothing && return false
-
-    i, components, orig = result
-    W, W_rows, U = _compute_w_sets(M, i, components, orig)
-    h = _build_h(components, orig, W_rows, U)
-
-    # H must be bipartite
-    _is_bipartite(h) || return false
-
-    # Recursively test each submatrix. Columns that are zero on the rows of
-    # a submatrix play no part in any step of the test, and dropping them
-    # keeps the recursion from carrying the full width of M all the way down.
-    # Each submatrix is built only when its turn comes, so that a failure
-    # skips copying the rest.
-    return all(components) do component
-        _is_network_matrix(_component_submatrix(M, i, component, orig;
-                                                drop_zero_columns = true))
-    end
+    true
 end
 
 # ──────────────────────────────────────────────────────────────────────────────
