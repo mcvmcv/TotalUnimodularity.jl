@@ -57,17 +57,6 @@ function _check_size(A::Matrix{Int})
     return r, c
 end
 
-# Return true if v is a standard basis vector or the zero vector.
-_is_trivial_vector(v::AbstractVector) = count(!iszero, v) <= 1
-
-# Drop all slices along `dim` that are trivial (zero or standard basis vectors).
-# dim=1 drops trivial rows; dim=2 drops trivial columns.
-function _drop_trivial_vectors(M::Matrix{Int}, dim::Int)
-    mask = [!_is_trivial_vector(s) for s in eachslice(M, dims=dim)]
-    all(mask) && return M
-    return dim == 1 ? M[mask, :] : M[:, mask]
-end
-
 # All permutations of 1:n, as vectors.
 function _permutations(n::Int)::Vector{Vector{Int}}
     n == 0 && return [Int[]]
@@ -396,20 +385,19 @@ end
     _reduce(M)
 
 Reduce matrix `M` by repeatedly:
-1. Checking all entries are in {-1, 0, 1} — returns `(false, M)` if not
+1. Checking all entries are in {-1, 0, 1} — returns `nothing` if not
 2. Dropping trivial rows and columns (zero or standard basis vectors)
 3. Dropping linearly dependent rows and columns (equal or opposite pairs)
 
-Returns `(true, reduced_matrix)` if successful, `(false, M)` if entries
-are outside {-1, 0, 1}.
+Returns the reduced matrix, or `nothing` if entries are outside {-1, 0, 1}.
 """
-function _reduce(M::Matrix{Int})::Tuple{Bool, Matrix{Int}}
-    all(m -> m in (-1, 0, 1), M) || return (false, M)
+function _reduce(M::Matrix{Int})::Union{Nothing, Matrix{Int}}
+    all(m -> m in (-1, 0, 1), M) || return nothing
     while true
         rows, cols = _peel_trivial(M)
         N = all(rows) && all(cols) ? M : M[rows, cols]
         R = _drop_dependent_vectors(N)
-        size(R) == size(N) && return (true, N)     # no duplicates: N is reduced
+        size(R) == size(N) && return N             # no duplicates: N is reduced
         M = R                                      # dropping one can make another trivial
     end
 end
@@ -460,7 +448,7 @@ end
 
 # Find connected components of the support bipartite graph of M
 # (vertices = rows ∪ columns, edges = nonzero entries).
-# Returns nothing when the graph is connected (fast path for 2-connected matrices).
+# Returns nothing when the graph is connected.
 # Otherwise returns a vector of (row_indices, col_indices) pairs — one per component.
 # This detects 1-sum structure in O(m·n) without any expensive rank computation.
 function _bipartite_components(M::Matrix{Int})
@@ -499,7 +487,7 @@ function _bipartite_components(M::Matrix{Int})
         empty!(queue)
     end
 
-    n_comps == 1 && return nothing            # already 2-connected
+    n_comps == 1 && return nothing            # connected
 
     comp_rows = [Int[] for _ in 1:n_comps]
     comp_cols = [Int[] for _ in 1:n_comps]
@@ -934,13 +922,12 @@ This is the exhaustive counterpart of `_find_two_separation` and
 `is_totally_unimodular(M; algorithm = :exhaustive)` as an independent
 check on them.
 
-Returns `(true, (A, B, C, D))` if such a decomposition exists,
-or `(false, (M, M, M, M))` if not.
+Returns `(A, B, C, D)` if such a decomposition exists, or `nothing` if not.
 
 # Reference
 Schrijver, *Theory of Linear and Integer Programming*, Theorem 20.2.
 """
-function _decompose(M::Matrix{Int})::Tuple{Bool, NTuple{4, Matrix{Int}}}
+function _decompose(M::Matrix{Int})::Union{Nothing, NTuple{4, Matrix{Int}}}
     m, n = size(M)
     (m <= 12 && n <= 12) ||
         throw(ArgumentError("_decompose handles matrices up to 12×12, got $m×$n."))
@@ -1004,14 +991,14 @@ function _decompose(M::Matrix{Int})::Tuple{Bool, NTuple{4, Matrix{Int}}}
                 rB > max_sum && continue
                 rC = _rank_submat!(buf, M, row_bot, nrb, col_left, ncl)
                 rB + rC > max_sum && continue
-                return (true, (M[row_top[1:nrt], col_left[1:ncl]],
-                               M[row_top[1:nrt], col_right[1:ncr]],
-                               M[row_bot[1:nrb], col_left[1:ncl]],
-                               M[row_bot[1:nrb], col_right[1:ncr]]))
+                return (M[row_top[1:nrt], col_left[1:ncl]],
+                        M[row_top[1:nrt], col_right[1:ncr]],
+                        M[row_bot[1:nrb], col_left[1:ncl]],
+                        M[row_bot[1:nrb], col_right[1:ncr]])
             end
         end
     end
-    return (false, (M, M, M, M))
+    return nothing
 end
 
 # A digraph on the rows (as i) and columns (as m + j) of an m×n matrix in
@@ -1214,7 +1201,7 @@ function _find_two_separation(M::Matrix{Int})::Union{Nothing, Tuple{Vector{Int},
     _set_lists!(g.collo, g.colhi, g.coladj, (c, out) -> append!(out, col_sup[c]))
 
     # Most balanced closed set for one pivot: (size, R1, C1), size 0 if none.
-    function split(i0, j0)
+    function best_split(i0, j0)
         p = M[i0, j0]
         _set_lists!(g.rowlo, g.rowhi, g.rowadj, function (r, out)
             q = M[r, j0]
@@ -1256,14 +1243,14 @@ function _find_two_separation(M::Matrix{Int})::Union{Nothing, Tuple{Vector{Int},
         k = clamp((f * L) ÷ 8, 1, L)
         tried[k] && continue
         tried[k] = true
-        cand = split(pivots[k]...)
+        cand = best_split(pivots[k]...)
         cand[1] > found[1] && (found = cand)
         4 * found[1] >= n_nodes && break
     end
     found[1] > 0 && return (found[2], found[3])
     for k in 1:L
         tried[k] && continue
-        cand = split(pivots[k]...)
+        cand = best_split(pivots[k]...)
         cand[1] > 0 && return (cand[2], cand[3])
     end
     return nothing
@@ -1655,15 +1642,16 @@ length, so δ is odd), and return:
     ε = -1 if δ ≡ -1 (mod 4)
 
 If A4 = A[R_rows, K_cols] has a nonzero entry, ε equals that entry directly.
+Returns `nothing` if there is no path from R to K.
 
 # Reference
 Schrijver, *Theory of Linear and Integer Programming*, Theorem 20.3, Case 4.
 """
-function _find_epsilon(A::Matrix{Int}, R_rows::Vector{Int}, K_cols::Vector{Int})::Tuple{Bool, Int}
+function _find_epsilon(A::Matrix{Int}, R_rows::Vector{Int}, K_cols::Vector{Int})::Union{Nothing, Int}
     m, n = size(A)
 
     for j in K_cols, i in R_rows
-        A[i, j] != 0 && return (true, A[i, j])
+        A[i, j] != 0 && return A[i, j]
     end
 
     # Breadth-first search from all of R at once; rows are nodes i, columns
@@ -1706,7 +1694,7 @@ function _find_epsilon(A::Matrix{Int}, R_rows::Vector{Int}, K_cols::Vector{Int})
         end
     end
 
-    found_target == 0 && return (false, 0)
+    found_target == 0 && return nothing
 
     delta = 0
     v = found_target
@@ -1716,8 +1704,8 @@ function _find_epsilon(A::Matrix{Int}, R_rows::Vector{Int}, K_cols::Vector{Int})
     end
 
     mod4 = mod(delta, 4)
-    mod4 == 1 && return (true, 1)
-    mod4 == 3 && return (true, -1)
+    mod4 == 1 && return 1
+    mod4 == 3 && return -1
     error("δ = $delta is even — path should have odd length")
 end
 
@@ -1940,6 +1928,22 @@ function _next_combination!(v::Vector{Int}, n::Int)::Bool
     true
 end
 
+# Blocks whose smaller dimension is at most this are decided by the exact
+# Ghouila-Houri test instead of being searched for a 3-separation. Measured
+# on TU blocks with no 2-separation, the search route is level at 8 and
+# ahead beyond (4 ms against 6 ms at 15×13, 0.7 ms against 0.6 s at 21×19).
+const _PARTITION_MAX_DIM = 8
+
+# How the decomposition is run; passed down the recursion.
+#  * exhaustive: blocks up to 12×12 get their separations from `_decompose`,
+#    which tries every bipartition (algorithm = :exhaustive).
+#  * partition_max_dim: see _PARTITION_MAX_DIM. The tests set it to 0 to
+#    compare the search route with the exact test on small matrices.
+Base.@kwdef struct _Options
+    exhaustive::Bool = false
+    partition_max_dim::Int = _PARTITION_MAX_DIM
+end
+
 """
     is_totally_unimodular(M; algorithm = :decomposition)
 
@@ -1995,8 +1999,8 @@ false
 function is_totally_unimodular(M::Matrix{Int}; algorithm::Symbol = :decomposition)::Bool
     _check_algorithm(algorithm)
     all(x -> -1 <= x <= 1, M) || return false
-    algorithm === :decomposition && return _is_tu_recursive(M, true)
-    algorithm === :exhaustive && return _is_tu_recursive(M, false)
+    algorithm === :decomposition && return _is_tu_recursive(M, _Options())
+    algorithm === :exhaustive && return _is_tu_recursive(M, _Options(exhaustive = true))
     algorithm === :eulerian && return _tu_eulerian(M)
     algorithm === :partition && return _tu_partition(M)
     return _tu_naive(M)
@@ -2045,32 +2049,24 @@ end
 # 3-sum piece has its side's count plus 3, and each side has at least 4; and
 # Cases 5/6 do not recurse on the pivoted matrix but go straight to Case 4 on
 # a split with the same side sizes.
-function _is_tu_recursive(M::Matrix{Int}, fast::Bool)::Bool
-    ok, M = _reduce(M)
-    ok || return false
+function _is_tu_recursive(M::Matrix{Int}, opts::_Options)::Bool
+    M = _reduce(M)
+    M === nothing && return false
     (size(M, 1) == 0 || size(M, 2) == 0) && return true
 
     # 1-sum: split into connected components and test each independently.
     # O(m·n) bipartite BFS — far cheaper than any subsequent step.
     let comps = _bipartite_components(M)
         if comps !== nothing
-            return all(((rows, cols),) -> _is_tu_recursive(M[rows, cols], fast), comps)
+            return all(((rows, cols),) -> _is_tu_recursive(M[rows, cols], opts), comps)
         end
     end
 
-    return _is_tu_irreducible(M, fast)
+    return _is_tu_irreducible(M, opts)
 end
 
-# Blocks whose smaller dimension is at most this are decided by the exact
-# Ghouila-Houri test instead of being searched for a 3-separation. Measured
-# on TU blocks with no 2-separation, the search route is level at 8 and
-# ahead beyond (4 ms against 6 ms at 15×13, 0.7 ms against 0.6 s at 21×19).
-# A Ref so that tests can set it to 0 and compare the search route with the
-# exact test on small matrices.
-const _PARTITION_MAX_DIM = Ref(8)
-
 # TU test for a matrix that is already reduced and connected.
-function _is_tu_irreducible(M::Matrix{Int}, fast::Bool)::Bool
+function _is_tu_irreducible(M::Matrix{Int}, opts::_Options)::Bool
     _is_network_matrix(M) && return true
     _is_network_matrix(Matrix{Int}(M')) && return true
     _is_special_matrix(M) && return true
@@ -2078,19 +2074,19 @@ function _is_tu_irreducible(M::Matrix{Int}, fast::Bool)::Bool
     # 2-sum splitting: a polynomial search for a 2-separation, so that the
     # exponential test below only ever sees blocks that cannot be split this
     # way — cost is then exponential in the largest such block rather than
-    # in the whole matrix. With `fast = false`, blocks up to 12×12 skip this
-    # and take the exhaustive Seymour decomposition search instead
+    # in the whole matrix. With `opts.exhaustive`, blocks up to 12×12 skip
+    # this and take the exhaustive Seymour decomposition search instead
     # (is_totally_unimodular with algorithm = :exhaustive).
     m, n = size(M)
-    legacy = !fast && m <= 12 && n <= 12
-    if !legacy
+    by_enumeration = opts.exhaustive && m <= 12 && n <= 12
+    if !by_enumeration
         sep = _find_two_separation(M)
         if sep !== nothing
             R1, C1 = sep
             R2 = setdiff(1:m, R1)
             C2 = setdiff(1:n, C1)
             return _apply_decomposition(M, M[R1, C1], M[R1, C2], M[R2, C1], M[R2, C2],
-                                        1, 0, fast)
+                                        1, 0, opts)
         end
     end
 
@@ -2112,11 +2108,11 @@ function _is_tu_irreducible(M::Matrix{Int}, fast::Bool)::Bool
     # which is left to the search.
     _camion_violation(M) === nothing || return false
 
-    if !legacy
+    if !by_enumeration
         # Small blocks: the exact branch-and-prune Ghouila-Houri test is
         # exponential in the smaller dimension but faster than searching
         # for a separation at these sizes.
-        min(m, n) <= _PARTITION_MAX_DIM[] && return _tu_partition(M)
+        min(m, n) <= opts.partition_max_dim && return _tu_partition(M)
 
         # M is reduced, connected, has no 2-separation and is neither a
         # network matrix, the transpose of one, nor F_1/F_2. By Seymour's
@@ -2128,27 +2124,28 @@ function _is_tu_irreducible(M::Matrix{Int}, fast::Bool)::Bool
         R2 = setdiff(1:m, R1)
         C2 = setdiff(1:n, C1)
         A, B, C, D = M[R1, C1], M[R1, C2], M[R2, C1], M[R2, C2]
-        return _apply_decomposition(M, A, B, C, D, _rank_int(B), _rank_int(C), fast)
+        return _apply_decomposition(M, A, B, C, D, _rank_int(B), _rank_int(C), opts)
     end
 
     # Exhaustive search, ≤12×12 only: no separation means not TU.
-    found, (A, B, C, D) = _decompose(M)
-    found || return false
+    split = _decompose(M)
+    split === nothing && return false
+    A, B, C, D = split
 
     rB = _rank_int(B)
     rC = _rank_int(C)
-    return _apply_decomposition(M, A, B, C, D, rB, rC, fast)
+    return _apply_decomposition(M, A, B, C, D, rB, rC, opts)
 end
 
 # Continue Cases 5/6 after the pivot: P is the pivoted matrix and (R1, C1),
 # (R2, C2) the split carried over from before the pivot, which has
 # rank(B) = rank(C) = 1 there.
-function _apply_pivoted(P::Matrix{Int}, R1, C1, R2, C2, fast::Bool)::Bool
+function _apply_pivoted(P::Matrix{Int}, R1, C1, R2, C2, opts::_Options)::Bool
     A, B, C, D = P[R1, C1], P[R1, C2], P[R2, C1], P[R2, C2]
     rB, rC = _rank_int(B), _rank_int(C)
     (rB == 1 && rC == 1) ||
         error("split of the pivoted matrix has rank(B) = $rB, rank(C) = $rC, expected 1 and 1")
-    _apply_decomposition(P, A, B, C, D, 1, 1, fast)
+    _apply_decomposition(P, A, B, C, D, 1, 1, opts)
 end
 
 # Dispatch on the rank case of a decomposition M = [A B; C D] of a reduced,
@@ -2156,138 +2153,135 @@ end
 function _apply_decomposition(M::Matrix{Int},
                                A::Matrix{Int}, B::Matrix{Int},
                                C::Matrix{Int}, D::Matrix{Int},
-                               rB::Int, rC::Int, fast::Bool)::Bool
+                               rB::Int, rC::Int, opts::_Options)::Bool
     if rB == 0 && rC == 0
-        return _is_tu_recursive(A, fast) && _is_tu_recursive(D, fast)
+        return _is_tu_recursive(A, opts) && _is_tu_recursive(D, opts)
 
     elseif rB == 1 && rC == 0
         f, g = _extract_rank1(B)
-        return _is_tu_recursive([A f], fast) &&
-               _is_tu_recursive([g; D], fast)
+        return _is_tu_recursive([A f], opts) &&
+               _is_tu_recursive([g; D], opts)
 
     elseif rB == 0 && rC == 1
         f, g = _extract_rank1(C)
-        return _is_tu_recursive([A; g], fast) &&
-               _is_tu_recursive([f D], fast)
+        return _is_tu_recursive([A; g], opts) &&
+               _is_tu_recursive([f D], opts)
 
     elseif rB == 1 && rC == 1
-        # Case 4 needs M to be reduced, connected and free of 2-separations,
-        # which holds here: the default route runs the 2-separation search
-        # first and the exhaustive ≤12×12 search prefers splits of lower
-        # rank, and a pivot (Cases 5/6) preserves all three. It does not need
-        # A or D to be reduced themselves. An earlier version rejected splits
-        # whose A or D had a trivial row or column or a duplicate pair, and
-        # searched for another split; on larger matrices there is usually
-        # none.
-        f_B, g_B = _extract_rank1(B)
-        f_C, g_C = _extract_rank1(C)
-        B_rows    = findall(!iszero, f_B[:, 1])
-        C_cols    = findall(!iszero, g_C[1, :])
-        notB_rows = [i for i in 1:size(A, 1) if i ∉ B_rows]
-        notC_cols = [j for j in 1:size(A, 2) if j ∉ C_cols]
-        C_rows    = findall(!iszero, f_C[:, 1])
-        B_cols    = findall(!iszero, g_B[1, :])
-        notC_rows = [i for i in 1:size(D, 1) if i ∉ C_rows]
-        notB_cols = [j for j in 1:size(D, 2) if j ∉ B_cols]
-        # Scale M so that both B and C become all-ones on their supports
-        # (Schrijver's standard form (28)): rows i ∈ B_rows by f_B[i], rows
-        # i ∈ C_rows by f_C[i], columns j ∈ C_cols by g_C[j], columns
-        # j ∈ B_cols by g_B[j]. Row scalings hit A/D rows; column scalings
-        # hit A's C_cols and D's B_cols. TU is invariant under ±1 scalings.
-        A_norm = copy(A)
-        for i in B_rows
-            A_norm[i, :] *= f_B[i, 1]
-        end
-        for j in C_cols
-            A_norm[:, j] *= g_C[1, j]
-        end
-        D_norm = copy(D)
-        for i in C_rows
-            D_norm[i, :] *= f_C[i, 1]
-        end
-        for j in B_cols
-            D_norm[:, j] *= g_B[1, j]
-        end
-        A1 = A_norm[notB_rows, notC_cols]
-        A2 = A_norm[notB_rows, C_cols   ]
-        A3 = A_norm[B_rows,    notC_cols]
-        A4 = A_norm[B_rows,    C_cols   ]
-        D1 = D_norm[C_rows,    B_cols   ]
-        D2 = D_norm[C_rows,    notB_cols]
-        D3 = D_norm[notC_rows, B_cols   ]
-        D4 = D_norm[notC_rows, notB_cols]
-        ok1, ε₁ = _find_epsilon(A_norm, B_rows, C_cols)
-        ok2, ε₂ = _find_epsilon(D_norm, C_rows, B_cols)
-        # No R–K path means ε is undetermined, not that M is non-TU. It also
-        # means M has a 2-separation (the part of A reachable from R splits
-        # off), so it cannot happen when M has none; see _FALLBACKS.
-        (ok1 && ok2) || return _fallback(M, :epsilon)
-        nR     = length(B_rows)
-        nK     = length(C_cols)
-        nnotR  = length(notB_rows)
-        nnotK  = length(notC_cols)
-        nCR    = length(C_rows)
-        nBK    = length(B_cols)
-        nnotCR = length(notC_rows)
-        nnotBK = length(notB_cols)
-        mat1 = [A1                  A2             zeros(Int,nnotR,1)  zeros(Int,nnotR,1)
-                A3                  A4             ones(Int,nR,1)      ones(Int,nR,1)
-                zeros(Int,1,nnotK)  ones(Int,1,nK) 0                   ε₂               ]
-        # First row of mat2: 1 over the B_cols block (D1/D3), 0 over the rest —
-        # block widths must match the rows below (1, 1, nBK, nnotBK).
-        mat2 = [ε₁                   0                     ones(Int,1,nBK)       zeros(Int,1,nnotBK)
-                ones(Int,nCR,1)      ones(Int,nCR,1)       D1                    D2
-                zeros(Int,nnotCR,1)  zeros(Int,nnotCR,1)   D3                    D4   ]
-        return _is_tu_recursive(mat1, fast) &&
-               _is_tu_recursive(mat2, fast)
+        return _three_sum_pieces(M, A, B, C, D, opts)
 
     elseif rB == 2 && rC == 0
-        # Case 5: pivot on a nonzero of B. A pivot exchanges the roles of its
-        # row and its column, so the same split of the matroid's elements —
-        # the pivot row now counted with side 2, the pivot column with side
-        # 1 — is a split of the pivoted matrix, and there rank(B) =
-        # rank(C) = 1: B becomes its own Schur complement, and C a multiple
-        # of the pivot column of D times the pivot row of A. Case 4 is
-        # applied to that split directly. Searching the pivoted matrix
-        # afresh instead can return another rank-2 split and pivot straight
-        # back.
-        # (No comprehensions over pi, pj, rA, cA below: Case 6 assigns them
-        # too, and a closure capturing them would box them.)
-        pivot_pos = findfirst(!iszero, B)
-        pivot_pos === nothing && error("B has rank 2 but no nonzero entries")
-        pi, pj = pivot_pos[1], pivot_pos[2]
-        rA, cA = size(A)
-        rD = size(D, 1)
-        row_order = [pi; deleteat!(collect(1:rA), pi); collect(rA+1:rA+rD)]
-        col_order = [cA+pj; collect(1:cA); deleteat!(collect(cA+1:cA+size(B,2)), pj)]
-        M_full = [A B; zeros(Int,rD,cA) D]
-        P = pivot(M_full[row_order, col_order], 1)
-        all(x -> -1 <= x <= 1, P) || return false
-        R1 = 2:rA;            C1 = 1:cA+1
-        R2 = [1; rA+1:rA+rD]; C2 = cA+2:size(P, 2)
-        return _apply_pivoted(P, R1, C1, R2, C2, fast)
+        return _pivot_rank2(A, B, D, opts)
 
     elseif rB == 0 && rC == 2
-        # Case 6: as Case 5, pivoting on a nonzero of C. The pivot row now
-        # counts with side 1 and the pivot column with side 2.
-        pivot_pos = findfirst(!iszero, C)
-        pivot_pos === nothing && error("C has rank 2 but no nonzero entries")
-        pi, pj = pivot_pos[1], pivot_pos[2]
-        rA, cA = size(A)
-        rC_size = size(C, 1)
-        cD = size(D, 2)
-        row_order = [rA+pi; collect(1:rA); deleteat!(collect(rA+1:rA+rC_size), pi)]
-        col_order = [pj; deleteat!(collect(1:cA), pj); collect(cA+1:cA+cD)]
-        M_full = [A zeros(Int,rA,cD); C D]
-        P = pivot(M_full[row_order, col_order], 1)
-        all(x -> -1 <= x <= 1, P) || return false
-        R1 = 1:rA+1;                 C1 = 2:cA
-        R2 = rA+2:size(P, 1);        C2 = [1; cA+1:cA+cD]
-        return _apply_pivoted(P, R1, C1, R2, C2, fast)
+        # Case 6 is Case 5 for the transpose: [A 0; C D]' = [A' C'; 0 D'].
+        return _pivot_rank2(Matrix{Int}(A'), Matrix{Int}(C'), Matrix{Int}(D'), opts)
 
     else
-        error("Unexpected rank(B) + rank(C) = $(rB + rC)")
+        error("Unexpected rank(B) = $rB, rank(C) = $rC")
     end
+end
+
+# Case 4, rank(B) = rank(C) = 1: M is a 3-sum; build its two pieces and test
+# each.
+function _three_sum_pieces(M::Matrix{Int},
+                           A::Matrix{Int}, B::Matrix{Int},
+                           C::Matrix{Int}, D::Matrix{Int}, opts::_Options)::Bool
+    # Case 4 needs M to be reduced, connected and free of 2-separations,
+    # which holds here: the default route runs the 2-separation search
+    # first and the exhaustive ≤12×12 search prefers splits of lower
+    # rank, and a pivot (Cases 5/6) preserves all three. It does not need
+    # A or D to be reduced themselves. An earlier version rejected splits
+    # whose A or D had a trivial row or column or a duplicate pair, and
+    # searched for another split; on larger matrices there is usually
+    # none.
+    f_B, g_B = _extract_rank1(B)
+    f_C, g_C = _extract_rank1(C)
+    B_rows    = findall(!iszero, f_B[:, 1])
+    C_cols    = findall(!iszero, g_C[1, :])
+    notB_rows = [i for i in 1:size(A, 1) if i ∉ B_rows]
+    notC_cols = [j for j in 1:size(A, 2) if j ∉ C_cols]
+    C_rows    = findall(!iszero, f_C[:, 1])
+    B_cols    = findall(!iszero, g_B[1, :])
+    notC_rows = [i for i in 1:size(D, 1) if i ∉ C_rows]
+    notB_cols = [j for j in 1:size(D, 2) if j ∉ B_cols]
+    # Scale M so that both B and C become all-ones on their supports
+    # (Schrijver's standard form (28)): rows i ∈ B_rows by f_B[i], rows
+    # i ∈ C_rows by f_C[i], columns j ∈ C_cols by g_C[j], columns
+    # j ∈ B_cols by g_B[j]. Row scalings hit A/D rows; column scalings
+    # hit A's C_cols and D's B_cols. TU is invariant under ±1 scalings.
+    A_norm = copy(A)
+    for i in B_rows
+        A_norm[i, :] *= f_B[i, 1]
+    end
+    for j in C_cols
+        A_norm[:, j] *= g_C[1, j]
+    end
+    D_norm = copy(D)
+    for i in C_rows
+        D_norm[i, :] *= f_C[i, 1]
+    end
+    for j in B_cols
+        D_norm[:, j] *= g_B[1, j]
+    end
+    A1 = A_norm[notB_rows, notC_cols]
+    A2 = A_norm[notB_rows, C_cols   ]
+    A3 = A_norm[B_rows,    notC_cols]
+    A4 = A_norm[B_rows,    C_cols   ]
+    D1 = D_norm[C_rows,    B_cols   ]
+    D2 = D_norm[C_rows,    notB_cols]
+    D3 = D_norm[notC_rows, B_cols   ]
+    D4 = D_norm[notC_rows, notB_cols]
+    ε₁ = _find_epsilon(A_norm, B_rows, C_cols)
+    ε₂ = _find_epsilon(D_norm, C_rows, B_cols)
+    # No R–K path means ε is undetermined, not that M is non-TU. It also
+    # means M has a 2-separation (the part of A reachable from R splits
+    # off), so it cannot happen when M has none; see _FALLBACKS.
+    (ε₁ === nothing || ε₂ === nothing) && return _fallback(M, :epsilon)
+    nR     = length(B_rows)
+    nK     = length(C_cols)
+    nnotR  = length(notB_rows)
+    nnotK  = length(notC_cols)
+    nCR    = length(C_rows)
+    nBK    = length(B_cols)
+    nnotCR = length(notC_rows)
+    nnotBK = length(notB_cols)
+    mat1 = [A1                  A2             zeros(Int,nnotR,1)  zeros(Int,nnotR,1)
+            A3                  A4             ones(Int,nR,1)      ones(Int,nR,1)
+            zeros(Int,1,nnotK)  ones(Int,1,nK) 0                   ε₂               ]
+    # First row of mat2: 1 over the B_cols block (D1/D3), 0 over the rest —
+    # block widths must match the rows below (1, 1, nBK, nnotBK).
+    mat2 = [ε₁                   0                     ones(Int,1,nBK)       zeros(Int,1,nnotBK)
+            ones(Int,nCR,1)      ones(Int,nCR,1)       D1                    D2
+            zeros(Int,nnotCR,1)  zeros(Int,nnotCR,1)   D3                    D4   ]
+    return _is_tu_recursive(mat1, opts) &&
+           _is_tu_recursive(mat2, opts)
+end
+
+# Case 5, M = [A B; 0 D] with rank(B) = 2 (and Case 6 through the transpose).
+function _pivot_rank2(A::Matrix{Int}, B::Matrix{Int}, D::Matrix{Int}, opts::_Options)::Bool
+    # Case 5: pivot on a nonzero of B. A pivot exchanges the roles of its
+    # row and its column, so the same split of the matroid's elements —
+    # the pivot row now counted with side 2, the pivot column with side
+    # 1 — is a split of the pivoted matrix, and there rank(B) =
+    # rank(C) = 1: B becomes its own Schur complement, and C a multiple
+    # of the pivot column of D times the pivot row of A. Case 4 is
+    # applied to that split directly. Searching the pivoted matrix
+    # afresh instead can return another rank-2 split and pivot straight
+    # back.
+    pivot_pos = findfirst(!iszero, B)
+    pivot_pos === nothing && error("B has rank 2 but no nonzero entries")
+    pi, pj = pivot_pos[1], pivot_pos[2]
+    rA, cA = size(A)
+    rD = size(D, 1)
+    row_order = [pi; deleteat!(collect(1:rA), pi); collect(rA+1:rA+rD)]
+    col_order = [cA+pj; collect(1:cA); deleteat!(collect(cA+1:cA+size(B,2)), pj)]
+    M_full = [A B; zeros(Int,rD,cA) D]
+    P = pivot(M_full[row_order, col_order], 1)
+    all(x -> -1 <= x <= 1, P) || return false
+    R1 = 2:rA;            C1 = 1:cA+1
+    R2 = [1; rA+1:rA+rD]; C2 = cA+2:size(P, 2)
+    return _apply_pivoted(P, R1, C1, R2, C2, opts)
 end
 
 

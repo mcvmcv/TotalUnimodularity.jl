@@ -3,8 +3,7 @@ using Random
 import TotalUnimodularity: _tu_partition, _gf2_rank_capped, _find_two_separation,
                             _find_three_separation,
                             _rank_int, _bipartite_components,
-                            _is_trivial_vector,
-                            _is_special_matrix, _drop_trivial_vectors,
+                            _is_special_matrix,
                             _drop_dependent_rows, _drop_dependent_cols,
                             _drop_dependent_vectors, _reduce,
                             _NetWork, _block_columns!, _find_disconnected_gi,
@@ -27,13 +26,6 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
 
 
 @testset "Internals" begin
-
-    @testset "_is_trivial_vector" begin
-        @test _is_trivial_vector([0, 0, 0])
-        @test _is_trivial_vector([1, 0, 0])
-        @test !_is_trivial_vector([1, 1, 0])
-        @test _is_trivial_vector([0, -1, 0])        
-    end
 
     @testset "_is_special_matrix" begin
         # Recognise F_1 and F_2
@@ -112,34 +104,30 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
 
     @testset "_reduce" begin
         # Valid {-1,0,1} matrix reduces correctly
-        ok, N = _reduce(F_1)
-        @test ok
-        @test N == F_1  # F_1 is already fully reduced
+        @test _reduce(F_1) == F_1  # F_1 is already fully reduced
 
         # Matrix with entry outside {-1,0,1} returns false
-        ok, _ = _reduce([2 0; 0 1])
-        @test !ok
+        @test _reduce([2 0; 0 1]) === nothing
 
         # Matrix with trivial rows gets reduced
-        ok, N = _reduce([1 0 1; 1 0 0; 0 1 1])  # second row is standard basis
-        @test ok
+        N = _reduce([1 0 1; 1 0 0; 0 1 1])  # second row is standard basis
         @test !any(i -> count(!iszero, N[i,:]) <= 1, 1:size(N,1))
 
         # Matrix with dependent rows gets reduced
-        ok, N = _reduce([1 0 1; 1 0 1; 0 1 1])
-        @test ok
+        N = _reduce([1 0 1; 1 0 1; 0 1 1])
         @test size(N, 1) < 3
 
         # A chain peels from its ends all the way down.
         bidiag = [(j == i || j == i + 1) ? 1 : 0 for i in 1:40, j in 1:40]
-        ok, N = _reduce(bidiag)
-        @test ok && isempty(N)
+        @test isempty(_reduce(bidiag))
 
         # The result is reduced, and is what removing trivial and duplicate
         # rows and columns one round at a time arrives at.
+        drop_trivial_rows(M) = M[[count(!iszero, r) > 1 for r in eachrow(M)], :]
+        drop_trivial_cols(M) = M[:, [count(!iszero, c) > 1 for c in eachcol(M)]]
         function reduce_by_rounds(M)
             while true
-                N = _drop_trivial_vectors(_drop_trivial_vectors(M, 1), 2)
+                N = drop_trivial_cols(drop_trivial_rows(M))
                 N = _drop_dependent_cols(_drop_dependent_rows(N))
                 size(N) == size(M) && return M
                 M = N
@@ -150,8 +138,7 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
             p = 0.1 + 0.5rand(rng)
             M = [rand(rng) < p ? rand(rng, (-1, 1)) : 0
                  for _ in 1:rand(rng, 1:9), _ in 1:rand(rng, 1:9)]
-            ok, N = _reduce(M)
-            @test ok
+            N = _reduce(M)
             @test size(N) == size(reduce_by_rounds(M))
             @test all(r -> count(!iszero, r) >= 2, eachrow(N))
             @test all(c -> count(!iszero, c) >= 2, eachcol(N))
@@ -349,17 +336,14 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
 
     @testset "_decompose" begin
         # F_1 cannot be decomposed
-        found, _ = _decompose(F_1)
-        @test !found
+        @test _decompose(F_1) === nothing
 
         # F_2 cannot be decomposed
-        found, _ = _decompose(F_2)
-        @test !found
+        @test _decompose(F_2) === nothing
 
         # 1-sum can always be decomposed
         M_test = one_sum(network_matrix, Matrix{Int}(I, 2, 2))
-        found, (A, B, C, D) = _decompose(M_test)
-        @test found
+        A, B, C, D = _decompose(M_test)
         @test rank(B) + rank(C) <= 2
         @test size(A, 1) + size(A, 2) >= 4
         @test size(D, 1) + size(D, 2) >= 4
@@ -369,8 +353,7 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
         A2 = [1 0 1 1; -1 1 0 1; 0 -1 -1 1]
         B2 = [1 1 0; 1 0 1; 1 -1 1]
         M2 = two_sum(A2, B2)
-        found, (DA, DB, DC, DD) = _decompose(M2)
-        @test found
+        DA, DB, DC, DD = _decompose(M2)
         @test rank(DB) + rank(DC) <= 2
         @test size(DA, 1) + size(DA, 2) >= 4
         @test size(DD, 1) + size(DD, 2) >= 4
@@ -512,7 +495,7 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
                  for _ in 1:rand(rng, 3:6), _ in 1:rand(rng, 3:6)]
             end
             # The search is specified for reduced, connected matrices.
-            _, M = _reduce(M)
+            M = _reduce(M)
             (size(M, 1) < 2 || size(M, 2) < 2) && continue
             _bipartite_components(M) === nothing || continue
 
@@ -590,7 +573,7 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
             end
             # The search is specified for reduced, connected matrices with no
             # 2-separation.
-            _, M = _reduce(M)
+            M = _reduce(M)
             (size(M, 1) < 2 || size(M, 2) < 2) && continue
             _bipartite_components(M) === nothing || continue
             _find_two_separation(M) === nothing || continue
@@ -620,30 +603,23 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
 
     @testset "_find_epsilon" begin
         A = [1 0; 0 1]
-        ok, ε = _find_epsilon(A, [1], [1])
-        @test ok && ε == 1
+        @test _find_epsilon(A, [1], [1]) == 1
 
-        ok, ε = _find_epsilon(A, [2], [2])
-        @test ok && ε == 1
+        @test _find_epsilon(A, [2], [2]) == 1
 
         A2 = [1 0; 0 -1]
-        ok, ε = _find_epsilon(A2, [2], [2])
-        @test ok && ε == -1
+        @test _find_epsilon(A2, [2], [2]) == -1
 
         # A4 = A[R, K] is zero: ε comes from the shortest R–K path, here
         # r1 c1 r2 c2, with δ the sum of its three entries.
-        ok, ε = _find_epsilon([1 0; 1 1], [1], [2])     # δ = 3
-        @test ok && ε == -1
-        ok, ε = _find_epsilon([1 0; -1 1], [1], [2])    # δ = 1
-        @test ok && ε == 1
+        @test _find_epsilon([1 0; 1 1], [1], [2]) == -1     # δ = 3
+        @test _find_epsilon([1 0; -1 1], [1], [2]) == 1    # δ = 1
         # A longer path r1 c1 r2 c2 r3 c3: δ = 1 + 1 + 1 - 1 + 1 = 3
-        ok, ε = _find_epsilon([1 0 0; 1 1 0; 0 -1 1], [1], [3])
-        @test ok && ε == -1
+        @test _find_epsilon([1 0 0; 1 1 0; 0 -1 1], [1], [3]) == -1
 
         # No path case
         A3 = [1 0; 0 1]
-        ok, _ = _find_epsilon(A3, [1], [2])
-        @test !ok
+        @test _find_epsilon(A3, [1], [2]) === nothing
 
         # Against the search as first written, which scanned the whole
         # matrix for the neighbours of each node. Both take neighbours in
@@ -651,7 +627,7 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
         function epsilon_reference(A, R, K)
             m, n = size(A)
             nz = findfirst(!iszero, A[R, K])
-            nz === nothing || return (true, A[R, K][nz])
+            nz === nothing || return A[R, K][nz]
             targets = Set(m .+ K)
             visited = Dict{Int, Any}(r => nothing for r in R)
             queue = copy(R)
@@ -670,14 +646,14 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
                     push!(queue, next)
                 end
             end
-            found === nothing && return (false, 0)
+            found === nothing && return nothing
             delta = 0
             v = found
             while visited[v] !== nothing
                 v, w = visited[v][1], visited[v][2]
                 delta += w
             end
-            (true, mod(delta, 4) == 1 ? 1 : -1)
+            mod(delta, 4) == 1 ? 1 : -1
         end
         rng = MersenneTwister(17)
         checked = 0

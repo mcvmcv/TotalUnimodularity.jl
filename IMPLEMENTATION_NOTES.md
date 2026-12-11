@@ -11,10 +11,22 @@ with each component tested against `is_totally_unimodular(M; algorithm = :naive)
 
 ## Key Design Decisions
 
-### `_reduce` returns `Tuple{Bool, Matrix{Int}}`
-Rather than returning `Union{Matrix{Int}, Nothing}`, `_reduce` returns a
-`(Bool, Matrix{Int})` tuple for type stability. The `Bool` indicates whether
-all entries are in {-1, 0, 1}. This pattern is used consistently throughout.
+### "Not found" is `nothing`
+`_reduce`, `_decompose` and `_find_epsilon` return their result or `nothing`
+(entries outside {-1, 0, 1}; no decomposition; no R–K path), as the
+separation searches and `_camion_violation` do. They first returned
+`(Bool, payload)` tuples for type stability, with a payload that meant
+nothing on failure (`(false, (M, M, M, M))`); a `Union{Nothing, T}` return
+is just as stable for the compiler and cannot be misread (December 2026,
+issue #20).
+
+### Options are passed down, not global
+How the decomposition runs is an `_Options` value handed down the recursion:
+`exhaustive` (the `:exhaustive` route) and `partition_max_dim` (the size
+below which the exact test decides, `_PARTITION_MAX_DIM` = 8 by default).
+The cutoff used to be a global `Ref` that the tests set to 0 and restored,
+which every thread shared; the tests now call
+`_is_tu_recursive(M, _Options(partition_max_dim = 0))`.
 
 ### `_extract_rank1` does NOT normalise, and g is signed
 Early versions normalised f to have positive first entry (to ensure g is
@@ -553,7 +565,8 @@ and the Eulerian test 1.5× faster on small TU blocks (October 2026, found by
 a review). The same pass removed boxing from `_independent_mask` (a
 reassigned loop variable captured by `all(k -> …)`) and from Cases 5/6 of
 `_apply_decomposition` (pivot indices assigned in both cases and captured by
-comprehensions). Only the recursive `assign` in the 5×5 special-matrix test
+comprehensions; since December 2026 Case 5 is its own function,
+`_pivot_rank2`, and Case 6 calls it on the transpose). Only the recursive `assign` in the 5×5 special-matrix test
 is still boxed; it takes 34 µs.
 
 ### GF(2) rank prefilter in the bipartition search
@@ -599,7 +612,7 @@ For the 3-separation route there are two more generators, both built from
 the K_n ⊕₃ K_m* family (3-sum of the network matrix of K_n with the
 transpose of the network matrix of K_m plus a vertex of degree 3) by random
 pivots, row and column deletions and entry flips. Small members are checked
-against `_tu_partition` with `_PARTITION_MAX_DIM[] = 0`, which forces the
+against `_tu_partition` with `_Options(partition_max_dim = 0)`, which forces the
 search route at every size (1500 inputs in the suite). Members from 21×19
 to 66×64 can only be checked against the CMR binary:
 `benchmark/fuzz_cmr.jl`, not in the suite because it needs that binary. CMR

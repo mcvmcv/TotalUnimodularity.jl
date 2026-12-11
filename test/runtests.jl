@@ -310,35 +310,30 @@ include("test_cmr.jl")
         # Against the exact test, with the search route forced on at every
         # size: pivots, deletions and entry flips of the small members.
         base = [scramble(three_sum(A_Kn(n), B_Km(m))) for (n, m) in ((5, 5), (6, 5), (6, 6))]
-        old = TotalUnimodularity._PARTITION_MAX_DIM[]
-        TotalUnimodularity._PARTITION_MAX_DIM[] = 0
+        search_route = TotalUnimodularity._Options(partition_max_dim = 0)
         n_bad = 0
         n_tu = 0
         n_total = 1500
-        try
-            for trial in 1:n_total
-                M = rand(rng, base)
-                for _ in 1:rand(rng, 0:6); M = rand_pivot(M); end
-                for _ in 1:rand(rng, 0:3)
-                    size(M, 1) > 5 && rand(rng, Bool) &&
-                        (M = M[setdiff(1:size(M, 1), rand(rng, 1:size(M, 1))), :])
-                    size(M, 2) > 5 && rand(rng, Bool) &&
-                        (M = M[:, setdiff(1:size(M, 2), rand(rng, 1:size(M, 2)))])
-                end
-                M = scramble(M)
-                if rand(rng) < 0.4
-                    k = rand(rng, 1:length(M))
-                    M[k] = rand(rng, setdiff(-1:1, M[k]))
-                end
-                want = TotalUnimodularity._tu_partition(M)
-                n_tu += want
-                if is_totally_unimodular(M) != want
-                    n_bad += 1
-                    @warn "DISAGREEMENT" trial M want
-                end
+        for trial in 1:n_total
+            M = rand(rng, base)
+            for _ in 1:rand(rng, 0:6); M = rand_pivot(M); end
+            for _ in 1:rand(rng, 0:3)
+                size(M, 1) > 5 && rand(rng, Bool) &&
+                    (M = M[setdiff(1:size(M, 1), rand(rng, 1:size(M, 1))), :])
+                size(M, 2) > 5 && rand(rng, Bool) &&
+                    (M = M[:, setdiff(1:size(M, 2), rand(rng, 1:size(M, 2)))])
             end
-        finally
-            TotalUnimodularity._PARTITION_MAX_DIM[] = old
+            M = scramble(M)
+            if rand(rng) < 0.4
+                k = rand(rng, 1:length(M))
+                M[k] = rand(rng, setdiff(-1:1, M[k]))
+            end
+            want = TotalUnimodularity._tu_partition(M)
+            n_tu += want
+            if TotalUnimodularity._is_tu_recursive(M, search_route) != want
+                n_bad += 1
+                @warn "DISAGREEMENT" trial M want
+            end
         end
         @test n_bad == 0
         @test n_total ÷ 4 < n_tu < 3 * n_total ÷ 4
