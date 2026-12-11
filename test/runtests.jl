@@ -88,6 +88,9 @@ include("test_cmr.jl")
         @test_throws ArgumentError three_sum([1 1; 0 1], [1 0 1; 1 1 0])
         @test_throws ArgumentError three_sum([1 1 1; 1 0 1], [1 0; 1 1])
         @test_throws ArgumentError one_sum([1;;], [1 1; 1 1])
+        # two_sum: A needs a last column, B a first row
+        @test_throws ArgumentError two_sum(zeros(Int, 4, 0), [1 1; 1 0; 0 1])
+        @test_throws ArgumentError two_sum([1 0 1; 0 1 1], zeros(Int, 0, 4))
     end
 
     @testset "generic integer matrix inputs (sums and pivot)" begin

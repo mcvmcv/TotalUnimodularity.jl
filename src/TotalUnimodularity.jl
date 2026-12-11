@@ -843,7 +843,10 @@ This operation preserves total unimodularity and is central to Seymour
 decomposition.
 
 # Arguments
-- `M`: An integer matrix whose entries are in {-1, 0, 1}.
+- `M`: An integer matrix. The entries are not checked: any integer matrix
+  whose leading k×k submatrix has determinant ±1 is accepted, though the
+  operation is only of interest here for entries in {-1, 0, 1}, and the
+  result of pivoting a matrix that is not TU can have other entries.
 - `k::Int`: Size of the leading square submatrix to pivot on. An
   `ArgumentError` is thrown if `k` is out of range or the leading k×k
   submatrix does not have determinant ±1.
@@ -1740,7 +1743,8 @@ removed.
 If `A` and `B` are both totally unimodular, so is their 2-sum.
 
 # Arguments
-- `A`, `B`: Integer matrices, each with r + c ≥ 4.
+- `A`, `B`: Integer matrices, each with r + c ≥ 4; `A` with at least one
+  column and `B` with at least one row. An `ArgumentError` is thrown otherwise.
 
 # Example
 ```jldoctest
@@ -1758,6 +1762,10 @@ Schrijver, *Theory of Linear and Integer Programming*, Chapter 20.
 function two_sum(A::Matrix{Int}, B::Matrix{Int})
     _check_size(A)
     _check_size(B)
+    size(A, 2) >= 1 ||
+        throw(ArgumentError("Matrix A needs at least one column (its last column is a)."))
+    size(B, 1) >= 1 ||
+        throw(ArgumentError("Matrix B needs at least one row (its first row is bᵀ)."))
     @views Am, a = A[:, 1:end-1], A[:, end]
     @views b,  Bm = B[1, :],      B[2:end, :]
     rA, cA = size(Am)
@@ -1792,8 +1800,15 @@ by eliminating the shared structure:
 
 If `A` and `B` are both totally unimodular, so is their 3-sum.
 
+The corner entries are fixed at `0 1` in the last row of `A` and `1 0` in the
+first row of `B`. Taking a 3-sum apart again can need a -1 in place of one of
+those 1s (the ε of Schrijver's Theorem 20.3, Case 4, which
+`is_totally_unimodular` works out for each piece), so not every pair of
+pieces of a decomposition is of this form.
+
 # Arguments
-- `A`, `B`: Integer matrices in the required form; an error is thrown otherwise.
+- `A`, `B`: Integer matrices in the required form; an `ArgumentError` is
+  thrown otherwise.
 
 # Example
 ```jldoctest
