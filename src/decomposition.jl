@@ -141,7 +141,8 @@ An entry other than -1, 0 or 1 (including a non-integer or `NaN`) is itself a
 
 A `SparseMatrixCSC` (when SparseArrays is loaded) is not made dense as a
 whole: it is reduced and split into connected blocks on its nonzeros, and
-only each block that remains is copied to a dense matrix.
+each block is tested for being a network matrix or the transpose of one
+there too. Only a block that is neither is copied to a dense matrix.
 
 `algorithm` selects the method. All give the same answer; only the first is
 meant for general use, the others exist as independent checks.

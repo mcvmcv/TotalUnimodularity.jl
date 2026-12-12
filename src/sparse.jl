@@ -183,6 +183,24 @@ function _line_components(rows::_Lines, cols::_Lines, rlive::BitVector, clive::B
     comps
 end
 
+# The block of `L` on the lines `own` (increasing) as a `_NetWork`: its lines
+# become the rows, and `pos` gives the new index of each live entry of the
+# other direction, of which there are `n_other`.
+function _block_network(L::_Lines, own::Vector{Int}, live_other::BitVector,
+                        pos::Vector{Int}, n_other::Int)::_NetWork
+    sup = Vector{Vector{Int}}(undef, length(own))
+    val = Vector{Vector{Int8}}(undef, length(own))
+    @inbounds for (k, i) in enumerate(own)
+        s = Int[]; v = Int8[]
+        for p in L.ptr[i]:L.ptr[i+1]-1
+            live_other[L.idx[p]] || continue
+            push!(s, pos[L.idx[p]]); push!(v, L.val[p])
+        end
+        sup[k] = s; val[k] = v
+    end
+    _NetWork(n_other, sup, val)
+end
+
 # TU test of the m×n matrix with compressed-column arrays (colptr, rowval,
 # nzval), whose stored values are all -1, 0 or 1.
 function _is_tu_csc(m::Int, n::Int, colptr, rowval, nzval, opts::_Options)::Bool
@@ -191,11 +209,18 @@ function _is_tu_csc(m::Int, n::Int, colptr, rowval, nzval, opts::_Options)::Bool
     rlive, clive = _reduce_lines(rows, cols)
     comps = _line_components(rows, cols, rlive, clive)
     # Smallest block first: a small block that is not TU settles the answer
-    # before a large one is made dense.
+    # before a large one is examined.
     sort!(comps; by = c -> length(c[1]) * length(c[2]))
-    rowpos = zeros(Int, m)
+    rowpos = zeros(Int, m); colpos = zeros(Int, n)
     for (R, C) in comps
+        sort!(R); sort!(C)                   # so that positions keep the lists increasing
         for (k, i) in enumerate(R); rowpos[i] = k; end
+        for (k, j) in enumerate(C); colpos[j] = k; end
+        # A network matrix or the transpose of one is TU, and that test runs
+        # on the lists. Most large sparse TU matrices met in practice end
+        # here, without ever being made dense.
+        _is_network_matrix(_block_network(rows, R, clive, colpos, length(C))) && continue
+        _is_network_matrix(_block_network(cols, C, rlive, rowpos, length(R))) && continue
         D = zeros(Int, length(R), length(C))
         @inbounds for (k, j) in enumerate(C), p in cols.ptr[j]:cols.ptr[j+1]-1
             i = cols.idx[p]

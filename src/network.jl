@@ -1,15 +1,17 @@
 # Network matrix recognition (Schrijver, Theorem 20.1).
 
-# Workspace of _is_network_matrix. The test works on blocks of M: a set of
-# rows, with the columns that are nonzero on them. The supports of the rows
-# never change, so they are computed once; what depends on the block — the
-# number of nonzeros of each column on its rows and the rows of each column —
-# is rebuilt for each block by _block_columns!, in time proportional to the
-# nonzeros of the block. The arrays indexed by row or column have the size
-# of M and are shared by all blocks; each block resets the entries it used.
+# Workspace of the network test. The matrix M is held as the nonzeros of its
+# rows only, so the test needs no dense copy and can be run on sparse input
+# as it is. It works on blocks of M: a set of rows, with the columns that
+# are nonzero on them. The supports of the rows never change; what depends
+# on the block — the number of nonzeros of each column on its rows and the
+# rows of each column — is rebuilt for each block by _block_columns!, in
+# time proportional to the nonzeros of the block. The arrays indexed by row
+# or column have the size of M and are shared by all blocks; each block
+# resets the entries it used.
 struct _NetWork
-    M::Matrix{Int}
-    row_sup::Vector{Vector{Int}}         # support of each row of M
+    row_sup::Vector{Vector{Int}}         # support of each row of M, increasing
+    row_val::Vector{Vector{Int8}}        # the entries there
     cols::Vector{Int}                    # columns of the block
     cnt::Vector{Int}                     # column => nonzeros on the block's rows
     ptr::Vector{Int}                     # column => start of its rows in col_rows
@@ -22,11 +24,23 @@ struct _NetWork
     parity::Vector{Int}                  # colour relative to parent
     pos::Vector{Int}                     # column => position in W, 0 if not in W
 end
-function _NetWork(M::Matrix{Int})
-    m, n = size(M)
-    _NetWork(M, [findall(!iszero, @view M[r, :]) for r in 1:m], Int[], zeros(Int, n),
+# For a matrix with n columns given by the supports of its rows and the
+# entries there.
+function _NetWork(n::Int, row_sup::Vector{Vector{Int}}, row_val::Vector{Vector{Int8}})
+    m = length(row_sup)
+    _NetWork(row_sup, row_val, Int[], zeros(Int, n),
              zeros(Int, n), Int[], zeros(Bool, m), zeros(Bool, n), Vector{Int}(undef, m),
              Int[], zeros(Int, m), zeros(Int, m), zeros(Int, n))
+end
+function _NetWork(M::Matrix{Int})
+    m, n = size(M)
+    row_sup = [findall(!iszero, @view M[r, :]) for r in 1:m]
+    _NetWork(n, row_sup, [Int8[M[r, c] for c in row_sup[r]] for r in 1:m])
+end
+
+# The nonzero entry of M in row r and column c.
+@inline function _entry(w::_NetWork, r::Int, c::Int)::Int8
+    @inbounds w.row_val[r][searchsortedfirst(w.row_sup[r], c)]
 end
 
 # Set up the columns of the block with rows `rows`: w.cols, w.cnt and the
@@ -83,14 +97,14 @@ end
 # checked with a union-find structure carrying each row's colour relative to
 # its root, without building G.
 function _network_few_nonzeros(w::_NetWork, rows::Vector{Int})::Bool
-    M, parent, parity = w.M, w.parent, w.parity
+    parent, parity = w.parent, w.parity
     @inbounds for r in rows
         parent[r] = r; parity[r] = 0
     end
     @inbounds for c in w.cols
         w.cnt[c] == 2 || continue
         i = w.col_rows[w.ptr[c]]; k = w.col_rows[w.ptr[c] + 1]
-        differ = M[i, c] == M[k, c] ? 1 : 0
+        differ = _entry(w, i, c) == _entry(w, k, c) ? 1 : 0
         ri = _colour_root!(parent, parity, i); rk = _colour_root!(parent, parity, k)
         ci = parent[i] == i ? 0 : parity[i]      # relative to root, after compression
         ck = parent[k] == k ? 0 : parity[k]
@@ -114,13 +128,16 @@ end
 # that are zero in row i. Each column is expanded once, so one i costs time
 # proportional to the nonzeros of the block.
 function _gi_components!(w::_NetWork, rows::Vector{Int}, i::Int)::Tuple{Int, Int}
-    M, row_sup, cnt, ptr, col_rows = w.M, w.row_sup, w.cnt, w.ptr, w.col_rows
+    row_sup, cnt, ptr, col_rows = w.row_sup, w.cnt, w.ptr, w.col_rows
     seen_row, seen_col, queue, ends = w.seen_row, w.seen_col, w.queue, w.ends
     @inbounds for r in rows
         seen_row[r] = false
     end
     @inbounds for c in w.cols
-        seen_col[c] = M[i, c] != 0       # columns of row i are never crossed
+        seen_col[c] = false
+    end
+    @inbounds for c in row_sup[i]
+        seen_col[c] = true               # columns of row i are never crossed
     end
     seen_row[i] = true
     empty!(ends)
@@ -306,6 +323,8 @@ matrix. Otherwise, build the graph H on the connected components of G_i —
 `M` is a network matrix if and only if H is bipartite and each submatrix
 M_k, made of row `i` and the rows of component k, is a network matrix.
 
+`M` can also be given as a `_NetWork`, which holds the nonzeros of its rows.
+
 The submatrices are not copied out. A block is a list of rows of `M`, the
 blocks still to be tested wait on a stack instead of in a recursion (which
 could be as deep as `M` has rows), and each is examined through the row
@@ -318,9 +337,10 @@ Columns that are zero on a block play no part in any step.
 # Reference
 Schrijver, *Theory of Linear and Integer Programming*, Theorem 20.1.
 """
-function _is_network_matrix(M::Matrix{Int})::Bool
-    w = _NetWork(M)
-    blocks = [collect(1:size(M, 1))]
+_is_network_matrix(M::Matrix{Int})::Bool = _is_network_matrix(_NetWork(M))
+
+function _is_network_matrix(w::_NetWork)::Bool
+    blocks = [collect(1:length(w.row_sup))]
     while !isempty(blocks)
         rows = pop!(blocks)
         if _block_columns!(w, rows) <= 2

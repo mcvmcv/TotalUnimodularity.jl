@@ -41,11 +41,14 @@ way, whatever its structure. Now a `SparseMatrixCSC` takes
 (`_Lines`), trivial rows and columns are peeled with the same worklist as
 `_peel_trivial`, equal-or-opposite rows and columns are found by hashing
 their nonzero lists, and the connected blocks of what is left come from a
-search over those lists: all linear in the number of nonzeros. Each block is
-then copied to a dense matrix, smallest first, and tested with
-`_is_tu_recursive`. The answer is the one the dense copy would give; the
-suite compares the two on 1,500 composed matrices and compares the reduced
-size with `_reduce`.
+search over those lists: all linear in the number of nonzeros. Each block,
+smallest first, is then tested for being a network matrix or the transpose
+of one, still on the lists: `_NetWork` holds a matrix as the nonzeros of its
+rows and never needed more (the dense matrix it used to carry was read only
+for the signs of two entries of a column). A block that is neither is
+copied to a dense matrix and tested with `_is_tu_recursive`. The answer is
+the one the dense copy would give; the suite compares the two on 1,500
+composed matrices and compares the reduced size with `_reduce`.
 
 SparseArrays is a weak dependency: the method for `SparseMatrixCSC` (and for
 its adjoint and transpose, which are TU exactly when the parent is) lives in
@@ -53,10 +56,18 @@ the extension and only passes the three arrays of the matrix on, so the code
 in `src/sparse.jl` needs nothing but Base and is tested without the
 extension's help. Stored zeros are skipped.
 
-What this does not change: a connected block is still dense. A 8,000 ×
-24,000 incidence matrix of a connected graph is one block of 1.5 GB.
-Carrying the lists further (the network test already works on row lists)
-would be the next step.
+Measured: a 10,000 × 15,000 matrix of 500 blocks took 3.0 s and 3.8 GB
+and takes 3 ms and 8 MB; the 8,000 × 24,000 incidence matrix of a connected
+digraph, one block, took 3.2 s and 1.5 GB and takes 5 ms and 10 MB; with
+200,000 nodes and 600,000 arcs (960 GB dense) it takes 0.3 s.
+
+What this does not change: a connected block that is not a network matrix
+or the transpose of one is still made dense, and everything after the
+network test works on `Matrix{Int}`. Storing entries as `Int8` (issue #20)
+would cut that by 8 but not change its order; it was not done, and on the
+dense benchmark family it would gain nothing measurable: the support lists
+that each stage rebuilds from the dense block cost under 2% of the run,
+which is 89% Tarjan passes over rule lists in the 3-separation search.
 
 ### Options are passed down, not global
 How the decomposition runs is an `_Options` value handed down the recursion:

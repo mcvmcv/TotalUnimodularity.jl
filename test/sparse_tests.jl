@@ -154,5 +154,26 @@ const T_ = TotalUnimodularity
         S2 = [S spzeros(Int, 400_000, 7); spzeros(Int, 7, 400_000) sparse(bad)]
         @test !is_totally_unimodular(S2)
         @test size(S2) == (400_007, 400_007)
+
+        # One connected block: the node-arc incidence matrix of a digraph
+        # on 100,000 nodes (240 GB dense). It is a network matrix, which is
+        # tested on the nonzero lists; so is its transpose.
+        nn = 100_000
+        Is = Int[]; Js = Int[]; Vs = Int[]
+        a = 0
+        for v in 2:nn                                   # a spanning tree, then more arcs
+            a += 1; push!(Is, rand(rng, 1:v-1), v); push!(Js, a, a); push!(Vs, 1, -1)
+        end
+        for _ in 1:2nn
+            u, v = rand(rng, 1:nn), rand(rng, 1:nn)
+            u == v && continue
+            a += 1; push!(Is, u, v); push!(Js, a, a); push!(Vs, 1, -1)
+        end
+        G = sparse(Is, Js, Vs, nn, a)
+        @test is_totally_unimodular(G)
+        @test is_totally_unimodular(G')
+        # Beside it a block that is not TU, which is examined first.
+        G2 = [G spzeros(Int, nn, 7); spzeros(Int, 7, a) sparse(cycle_incidence(7))]
+        @test !is_totally_unimodular(G2)
     end
 end

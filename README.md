@@ -310,11 +310,13 @@ here) with rank caching, and exact Bareiss integer elimination elsewhere.
 including `Float64` and sparse matrices as found in optimisation models; an
 entry other than -1, 0 or 1 gives `false`.
 
-A `SparseMatrixCSC` is not copied to a dense matrix as a whole: reduction and
-the split into connected blocks work on its nonzeros, and only each block
-that is left is made dense (8 bytes per entry of the block). A 400,000 ×
-400,000 matrix made of small blocks is tested in well under a second; one
-large connected block still costs its dense size.
+A `SparseMatrixCSC` is not copied to a dense matrix as a whole: reduction,
+the split into connected blocks and the network-matrix test work on its
+nonzeros. Only a block that is neither a network matrix nor the transpose of
+one is made dense (8 bytes per entry of the block). The incidence matrix of
+a connected digraph with 200,000 nodes and 600,000 arcs is tested in 0.3 s;
+a large connected block that is not a network matrix still costs its dense
+size.
 
 For verification on small matrices, `algorithm = :naive` checks the
 definition directly, in exponential time.
