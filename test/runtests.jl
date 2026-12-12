@@ -312,6 +312,32 @@ include("test_cmr.jl")
             @test !is_totally_unimodular(cmr_abort; algorithm = alg)
         end
 
+        # A TU matrix that the CMR library's decomposition (commits 1c1c6eaf
+        # to 0c42a44d, default options) reports as not TU, while its own
+        # exact algorithms (--algo eulerian, --algo partition) and the exact
+        # tests here say it is. A 13×18 submatrix of fuzz input seed 56,
+        # trial 622 (65×62), shrunk while the two disagreed.
+        cmr_false_negative = [-1  0  0  0 -1  0  0  0  1  0  0  0  0  0  0  0  0  0
+                               0  0  0  0  0  0  0 -1  0  0  0  0 -1  0  0  0  0  1
+                               0  0  0  0  0  0  0  0  0  1  0  0  1  0  0  0  0 -1
+                               0  0 -1  0  1  0 -1  0  0  0  0  0  0  0  0  0  0  0
+                               0  0  0  0  0  0  0  0  0  0  0 -1  0 -1  0  1  0  0
+                               0  0  0  0  0  0  0 -1  0  1  0  0  0  0 -1  0  0  0
+                               0  1 -1  0  0  0  0  0  0  0  0  0  0  1  0  0  0  0
+                              -1 -1  1 -1 -1 -1  0  0  1  0 -1  1  1  0  0  0 -1  0
+                               0  1 -1  1  1  1 -1  0  0  0  0  0 -1  0  0  0  1  0
+                               0  1 -1  1  1  1  0  0 -1  0  0 -1 -1  0  0  0  1  0
+                               0  0  0  0  0  0  0  1  0  0  0  0  0  0  1 -1  0  0
+                               0  0  0 -1  0  0  0  0  0  0 -1  0  0  0  0  0 -1  0
+                               0 -1  0 -1  0 -1  0  0  0  0  0  0  0  0  0  0  0  0]
+        @test size(cmr_false_negative) == (13, 18)
+        @test tu_both_routes(cmr_false_negative)
+        @test tu_both_routes(Matrix{Int}(cmr_false_negative'))
+        @test is_totally_unimodular(cmr_false_negative; algorithm = :partition)
+        @test is_totally_unimodular(cmr_false_negative; algorithm = :eulerian)
+        @test TotalUnimodularity._is_tu_recursive(cmr_false_negative,
+                  TotalUnimodularity._Options(partition_max_dim = 0, probe = false))
+
         # Against the exact test, with the search route forced on at every
         # size: pivots, deletions and entry flips of the small members.
         base = [scramble(three_sum(A_Kn(n), B_Km(m))) for (n, m) in ((5, 5), (6, 5), (6, 6))]

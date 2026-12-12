@@ -139,14 +139,19 @@ happen on the default route. The package warns about and counts such
 fallbacks, and the test suite checks that none occurs.
 
 In practice: matrices that split into small pieces and network matrices
-are decided in milliseconds to a tenth of a second at sizes of several
-hundred rows. Blocks that need 3-separations cost more: a few milliseconds
-at 66×64, a few tenths of a second at 276×274. Before the search, two cheap
-checks look for a violating submatrix: one for any 2×2 or 3×3 one, and
-Camion's signing test, which finds a violating cycle of any length when the
-signs are wrong for a support that some signing would make TU. The slowest
-inputs are non-TU matrices that pass both, where the 3-separation search
-has to try every candidate: about 0.16 s at 66×64, 0.8 s at 120×118.
+are decided in milliseconds to tens of milliseconds at sizes of several
+hundred rows. Blocks that need 3-separations cost more: about a millisecond
+at 66×64, a tenth of a second at 276×274. Three cheap checks look for a
+proof that a block is not TU. Two run before the search: one finds any
+violating 2×2 or 3×3 submatrix, and Camion's signing test finds a violating
+cycle of any length when the signs are wrong for a support that some
+signing would make TU. The third runs during the search: a random walk of
+pivots, which proves the block not TU as soon as an entry outside
+{-1, 0, 1} appears. The slowest inputs are non-TU matrices that pass all
+three, where the 3-separation search has to try every candidate: with the
+third check switched off, 55 ms at 66×64, 0.28 s at 120×118 and 3.3 s at
+276×274. The pivot walk settled every such matrix in the benchmarks below,
+but nothing guarantees that it always will.
 
 `is_totally_unimodular(M; algorithm = :exhaustive)` instead runs the
 Seymour decomposition on blocks up to 12×12 with an exhaustive search for
@@ -157,85 +162,85 @@ slower, 2.2 s against a few milliseconds on the hardest 12×12 input below.
 
 ### Benchmark: naive vs `is_totally_unimodular`
 
-Representative matrices, timed after JIT warmup (Linux x86-64, Julia 1.12).
+Representative matrices, timed after JIT warmup (Linux x86-64, Julia 1.13).
 The "path" column shows which stage of the algorithm decides the answer.
 
 | Matrix | Size | TU | naive | `is_totally_unimodular` | deciding path |
 |---|---|---|---|---|---|
-| identity | 3×3 | true | 2 µs | 3.8 µs | reduced to empty |
-| network matrix | 3×3 | true | 3 µs | 2.6 µs | network test |
-| K₃₃ | 5×4 | true | 14 µs | 12 µs | network test |
-| F₁ | 5×5 | true | 29 µs | 8.7 µs | special matrix (F₁/F₂) |
-| R10 | 5×5 | true | 25 µs | 34 µs | special matrix (F₁/F₂) |
-| R12 | 6×6 | true | 171 µs | 77 µs | Ghouila-Houri |
-| Fano | 3×4 | false | 6 µs | 11 µs | 2×2/3×3 pre-filter |
-| one_sum(K₃₃, K₃₃) | 10×8 | true | 11.7 ms | 26 µs | 1-sum component split |
-| two_sum(K₃₃, K₃₃ᵈ) | 8×8 | true | 3.2 ms | 61 µs | 2-sum split |
-| CMR Eulerian test | 12×12 | false | 1.4 s | 1.0 ms | no 3-separation |
-| CMR partition test | 14×14 | false | 15.7 s | 1.7 ms | no 3-separation |
-| 2-sum chain | 15×15 | true | — (infeasible) | 0.24 ms | 2-sum split |
-| 2-sum chain | 22×22 | true | — (infeasible) | 0.39 ms | 2-sum split |
-| 2-sum chain | 145×144 | true | — (infeasible) | 6.5 ms | 2-sum split |
-| 2-sum chain | 705×704 | true | — (infeasible) | 0.09 – 0.13 s | 2-sum split |
+| identity | 3×3 | true | 0.23 µs | 0.10 µs | reduced to empty |
+| network matrix | 3×3 | true | 0.24 µs | 0.44 µs | network test |
+| K₃₃ | 5×4 | true | 2.0 µs | 1.3 µs | network test |
+| F₁ | 5×5 | true | 4.6 µs | 1.6 µs | special matrix (F₁/F₂) |
+| R10 | 5×5 | true | 4.5 µs | 6.2 µs | special matrix (F₁/F₂) |
+| R12 | 6×6 | true | 22 µs | 9.9 µs | Ghouila-Houri |
+| Fano | 3×4 | false | 0.36 µs | 2.4 µs | 2×2/3×3 pre-filter |
+| one_sum(K₃₃, K₃₃) | 10×8 | true | 2.2 ms | 3.6 µs | 1-sum component split |
+| two_sum(K₃₃, K₃₃ᵈ) | 8×8 | true | 0.59 ms | 8.4 µs | 2-sum split |
+| CMR Eulerian test | 12×12 | false | 0.22 s | 0.32 ms | no 3-separation |
+| CMR partition test | 14×14 | false | 3.1 s | 0.63 ms | no 3-separation |
+| 2-sum chain | 15×15 | true | — (infeasible) | 0.033 ms | 2-sum split |
+| 2-sum chain | 22×22 | true | — (infeasible) | 0.060 ms | 2-sum split |
+| 2-sum chain | 145×144 | true | — (infeasible) | 1.3 ms | 2-sum split |
+| 2-sum chain | 705×704 | true | — (infeasible) | 18 ms | 2-sum split |
 
 The naive checker and `is_totally_unimodular` are level on the very
-smallest matrices; `is_totally_unimodular` pulls ahead from about 5×5
+smallest matrices; `is_totally_unimodular` pulls ahead from about 6×6
 and remains usable far beyond the naive checker's
-exponential wall. The naive column was measured earlier than the other.
+exponential wall.
 
 ### Benchmark: CMR vs `is_totally_unimodular`
 
 [CMR](https://github.com/discopt/cmr) is a C library with a polynomial-time
 implementation of the full Seymour decomposition, a simplified version of
 Truemper's algorithm. It can also return the decomposition tree and
-certificates, where this package only answers yes or no. On the inputs
+certificates, where this package only answers yes or no. On the TU matrices
 below the two are within a small factor of each other in either direction,
-except on non-TU matrices that pass the 2×2/3×3 pre-filter: there CMR is
-about 2× faster when the violation is in the support, and this package is
-hundreds of times faster at large sizes when it is in the signs (see
-[Larger matrices](#larger-matrices)). These are a few
-families of test matrices, not a survey: other inputs may favour either
+apart from the smallest, where CMR's fixed cost per call shows. On the
+non-TU matrices this package is faster, by one to two orders of magnitude
+at the larger sizes (see [Larger matrices](#larger-matrices)). These are a
+few families of test matrices, not a survey: other inputs may favour either
 program.
 
-The tables compare CMR's `cmr-tu` tool (Release build, default decomposition
-algorithm) with `is_totally_unimodular` on the same machine. Both gave the
-same answer on every matrix. `benchmark/run.sh` reproduces them.
+The tables compare CMR's `cmr-tu` tool (commit 0c42a44d of October 2026,
+Release build, default decomposition algorithm) with `is_totally_unimodular`
+on the same machine. Both gave the same answer on every matrix.
+`benchmark/run.sh` reproduces them.
 
 The two columns are not measured the same way, and the difference favours
 this package on the smallest rows:
 
-- CMR: one run in a fresh process, using the recognition time it reports
-  itself (process start and file reading excluded).
+- CMR: the best of five runs, each in a fresh process, using the
+  recognition time it reports itself (process start and file reading
+  excluded).
 - This package: the best of several runs in one warm process (21 runs for
   times under 50 ms, 4 up to 2 s, 1 above), after compilation.
 
-CMR also has a fixed cost of about 0.3 ms per call that does not shrink
-with the matrix (0.30–0.34 ms over ten runs on the 5×4 matrix), which is
-what the first rows of the table mostly show.
+CMR also has a fixed cost of about 0.16 ms per call that does not shrink
+with the matrix, which is what the first rows of the table mostly show.
 
 | Matrix | Size | TU | CMR | `is_totally_unimodular` |
 |---|---|---|---|---|
-| K₃₃ | 5×4 | true | 0.36 ms | 0.009 ms |
-| F₁ | 5×5 | true | 0.36 ms | 0.007 ms |
-| R10 | 5×5 | true | 0.50 ms | 0.030 ms |
-| R12 | 6×6 | true | 1.0 ms | 0.049 ms |
-| Fano | 3×4 | false | 0.37 ms | 0.011 ms |
-| CMR Eulerian test | 12×12 | false | 2.9 ms | 1.0 ms |
-| CMR partition test | 14×14 | false | 3.8 ms | 1.8 ms |
-| 2-sum chain, 6 blocks | 22×22 | true | 1.5 ms | 0.35 ms |
-| 2-sum chain, 13 blocks | 47×46 | true | 4.0 ms | 1.1 ms |
-| 2-sum chain, 41 blocks | 145×144 | true | 13.1 ms | 6.5 ms |
-| 2-sum chain, 201 blocks | 705×704 | true | 0.24 s | 0.13 s |
-| 2-sum chain (13 blocks) + non-TU block | 50×48 | false | 3.6 ms | 1.1 ms |
-| 2-sum chain (201 blocks) + non-TU block | 708×706 | false | 0.22 s | 0.09 s |
-| random network | 20×40 | true | 0.63 ms | 0.14 ms |
-| random network | 50×100 | true | 0.97 ms | 0.70 ms |
-| random network | 100×200 | true | 1.5 ms | 2.5 ms |
-| random network | 200×400 | true | 3.0 ms | 9.1 ms |
-| network, one entry flipped | 50×100 | false | 0.15 s | 2.4 ms |
-| random sparse, density 0.1 | 30×30 | false | 1.9 ms | 0.29 ms |
-| random sparse, density 0.05 | 100×100 | false | 10.2 ms | 4.1 ms |
-| random sparse, density 0.5 | 20×20 | false | 0.73 ms | 0.34 ms |
+| K₃₃ | 5×4 | true | 0.18 ms | 0.0014 ms |
+| F₁ | 5×5 | true | 0.16 ms | 0.0016 ms |
+| R10 | 5×5 | true | 0.20 ms | 0.0067 ms |
+| R12 | 6×6 | true | 0.45 ms | 0.010 ms |
+| Fano | 3×4 | false | 0.16 ms | 0.0026 ms |
+| CMR Eulerian test | 12×12 | false | 1.1 ms | 0.32 ms |
+| CMR partition test | 14×14 | false | 1.5 ms | 0.62 ms |
+| 2-sum chain, 6 blocks | 22×22 | true | 0.55 ms | 0.060 ms |
+| 2-sum chain, 13 blocks | 47×46 | true | 1.1 ms | 0.22 ms |
+| 2-sum chain, 41 blocks | 145×144 | true | 4.2 ms | 1.3 ms |
+| 2-sum chain, 201 blocks | 705×704 | true | 76 ms | 18 ms |
+| 2-sum chain (13 blocks) + non-TU block | 50×48 | false | 1.2 ms | 0.25 ms |
+| 2-sum chain (201 blocks) + non-TU block | 708×706 | false | 76 ms | 19 ms |
+| random network | 20×40 | true | 0.28 ms | 0.014 ms |
+| random network | 50×100 | true | 0.40 ms | 0.14 ms |
+| random network | 100×200 | true | 0.65 ms | 0.54 ms |
+| random network | 200×400 | true | 1.3 ms | 1.8 ms |
+| network, one entry flipped | 50×100 | false | 45 ms | 0.95 ms |
+| random sparse, density 0.1 | 30×30 | false | 0.24 ms | 0.059 ms |
+| random sparse, density 0.05 | 100×100 | false | 7.2 ms | 1.3 ms |
+| random sparse, density 0.5 | 20×20 | false | 0.26 ms | 0.098 ms |
 
 The next family has no 2-separation and is neither a network matrix nor the
 transpose of one: the 3-sum of the network matrix of Kₙ with the transpose
@@ -246,62 +251,67 @@ larger ones did not finish.
 
 | Matrix | Size | TU | CMR | `is_totally_unimodular` |
 |---|---|---|---|---|
-| K₅ ⊕₃ K₅* | 10×8 | true | 0.71 ms | 0.10 ms |
-| K₆ ⊕₃ K₅* | 11×12 | true | 1.6 ms | 0.29 ms |
-| K₆ ⊕₃ K₆* | 15×13 | true | 1.7 ms | 0.32 ms |
-| K₇ ⊕₃ K₆* | 16×18 | true | 1.2 ms | 0.43 ms |
-| K₇ ⊕₃ K₇* | 21×19 | true | 1.1 ms | 0.36 ms |
-| K₈ ⊕₃ K₇* | 22×25 | true | 2.8 ms | 0.72 ms |
-| K₈ ⊕₃ K₈* | 28×26 | true | 1.5 ms | 0.72 ms |
-| K₉ ⊕₃ K₉* | 36×34 | true | 6.2 ms | 2.0 ms |
-| K₁₂ ⊕₃ K₁₂* | 66×64 | true | 38.4 ms | 3.3 ms |
-| the nine above, one entry flipped | 10×8 – 66×64 | false | 0.4 – 39 ms | 0.03 – 1.4 ms |
+| K₅ ⊕₃ K₅* | 10×8 | true | 0.36 ms | 0.022 ms |
+| K₆ ⊕₃ K₅* | 11×12 | true | 0.39 ms | 0.066 ms |
+| K₆ ⊕₃ K₆* | 15×13 | true | 0.62 ms | 0.084 ms |
+| K₇ ⊕₃ K₆* | 16×18 | true | 0.53 ms | 0.080 ms |
+| K₇ ⊕₃ K₇* | 21×19 | true | 1.3 ms | 0.26 ms |
+| K₈ ⊕₃ K₇* | 22×25 | true | 1.6 ms | 0.35 ms |
+| K₈ ⊕₃ K₈* | 28×26 | true | 1.4 ms | 0.24 ms |
+| K₉ ⊕₃ K₉* | 36×34 | true | 0.75 ms | 0.78 ms |
+| K₁₂ ⊕₃ K₁₂* | 66×64 | true | 1.2 ms | 0.84 ms |
+| the nine above, one entry flipped | 10×8 – 66×64 | false | 0.20 – 4.7 ms | 0.009 – 0.41 ms |
 
 How to read these numbers:
 
-- **Small matrices** (up to about 20×20): this package is usually faster,
-  by one to two orders of magnitude on the smallest, because of CMR's fixed
-  cost per call. If you test many small matrices from Julia, that matters.
-- **Non-TU matrices with a small violation**: this package is usually
-  faster, because a cheap pre-filter finds any 2×2 or 3×3 violating
-  submatrix before the decomposition starts. On "network, one entry
-  flipped" and the flipped 66×64 matrix, CMR spends its time enumerating
-  3-separation candidates instead.
+- **Small matrices** (up to about 30×30): this package is faster, by one
+  to two orders of magnitude on the smallest, because of CMR's fixed cost
+  per call. If you test many small matrices from Julia, that matters.
+- **Non-TU matrices with a small violation**: this package is faster,
+  because a cheap pre-filter finds any 2×2 or 3×3 violating submatrix
+  before the decomposition starts: 0.95 ms against 45 ms on "network, one
+  entry flipped".
 - **Larger TU matrices**: within a small factor of each other, in either
-  direction: CMR is about 3× ahead on the 200×400 network matrix, this
-  package 3× to 12× on the 36×34 and 66×64 3-sums.
+  direction: CMR is 1.4× ahead on the 200×400 network matrix, the two are
+  level on the 36×34 and 66×64 3-sums, and this package is 4× ahead on the
+  705×704 2-sum chain.
 
 #### Larger matrices
 
-The same 3-sum family at larger sizes (`benchmark/scaling.jl`; single runs,
-so read the ratios as rough): each member as built, after six random
+The same 3-sum family at larger sizes (`benchmark/scaling.jl`; CMR single
+runs, so read the ratios as rough): each member as built, after six random
 pivots, and twice with one entry changed so that it is not TU but still
 passes the 2×2/3×3 pre-filter.
 
 | Size | TU: CMR | TU: this package | non-TU: CMR | non-TU: this package |
 |---|---|---|---|---|
-| 36×34 | 1.5 – 1.7 ms | 1.0 – 3.3 ms | 12 ms | 25 ms |
-| 66×64 | 13 – 15 ms | 4.7 – 6.1 ms | 64 – 73 ms | 0.15 – 0.16 s |
-| 120×118 | 32 – 204 ms | 99 – 130 ms | 0.51 s | 5.7 ms, 0.82 s |
-| 190×188 | 0.11 – 1.7 s | 46 – 79 ms | 2.6 s | 12 – 13 ms |
-| 276×274 | 0.24 – 0.37 s | 0.27 – 0.47 s | 9.8 – 9.9 s | 24 ms |
-| 378×376 | 0.43 – 0.75 s | 0.38 – 0.55 s | 19 s | 44 – 45 ms |
+| 36×34 | 1.4 – 2.2 ms | 0.8 – 1.7 ms | 7.1 – 9.6 ms | 2.6 ms |
+| 66×64 | 9.1 – 9.7 ms | 2.3 – 3.7 ms | 11 ms | 1.1 ms |
+| 120×118 | 18 – 20 ms | 2.1 – 28 ms | 145 – 150 ms | 2.3 ms |
+| 190×188 | 50 – 61 ms | 15 – 129 ms | 0.67 – 0.69 s | 5.1 ms |
+| 276×274 | 0.10 – 0.39 s | 55 – 102 ms | 2.8 s | 9.1 ms, 53 ms |
+| 378×376 | 0.20 – 1.0 s | 0.15 – 0.20 s | 5.8 – 6.7 s | 17 ms, 0.10 s |
 
-On TU matrices the two are level within a factor of about 3 either way,
-with no trend in size; the search here stops at the first separation it
-finds, so its time depends on luck in the order it tries candidates.
+On TU matrices the two are level within a factor of about 4 either way
+(here between 8× ahead and 2.6× behind), with no trend in size; the search
+here stops at the first separation it finds, so its time depends on luck in
+the order it tries candidates.
 
-The non-TU matrices split in two. From 120×118 up, most have a support that
-some signing makes TU and the wrong signs, and Camion's signing test finds
-a violating cycle in milliseconds, 90× to 430× ahead of CMR. The others
-(all at 36×34 and 66×64, one at 120×118) have a support that no signing
-makes TU, so they pass that test too, and the 3-separation search has to
-try every candidate: there CMR is about 2× ahead.
+The non-TU matrices are of two kinds, and a different check settles each:
+
+- **Wrong signs on a support that some signing makes TU** (all at 66×64,
+  120×118 and 190×188, one each at 276×274 and 378×376): Camion's signing
+  test finds a violating cycle in milliseconds, 10× to 340× ahead of CMR.
+- **A support that no signing makes TU** (both at 36×34, the slower one at
+  276×274 and at 378×376): these pass Camion's test, and the pivot walk
+  finds a bad entry, 3× to 65× ahead of CMR. Without it the search has to
+  try every candidate and takes 25 ms, 3.3 s and 8.3 s on these, level with
+  CMR or a little behind. The walk is a heuristic: a matrix on which it
+  finds nothing costs that much.
 
 So: this package is a reasonable choice at these sizes and needs no C
-toolchain. Use CMR when non-TU matrices whose support itself is the problem
-dominate your workload, when you need the decomposition or a certificate,
-or at sizes beyond those measured here.
+toolchain. Use CMR when you need the decomposition or a certificate, or at
+sizes beyond those measured here.
 
 Rank computations avoid floating-point SVD entirely: the hot paths use
 Float64 Gaussian elimination (exact for the small {-1,0,1} matrices arising
@@ -338,7 +348,10 @@ exact test.
 
 Matrices too large for the exact test can be checked against CMR with
 `benchmark/fuzz_cmr.jl`, which needs the `cmr-tu` binary and is therefore
-not part of the suite.
+not part of the suite. When the two disagree, the script shrinks the matrix
+and lets the exact test decide: in 90,000 inputs that happened once, and
+it was CMR's decomposition calling a TU matrix not TU (the shrunk matrix is
+in the suite as `cmr_false_negative`).
 
 ## Background
 

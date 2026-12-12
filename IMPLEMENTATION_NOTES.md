@@ -282,7 +282,7 @@ matroid-intersection search of Theorem 20.2, O((m+n)^8), which never
 finished on anything of that size.
 
 The exhaustive ≤12×12 bipartition search in `_decompose` is used only with
-`fast = false`, i.e. `is_totally_unimodular(M; algorithm = :exhaustive)`,
+`_Options(exhaustive = true)`, i.e. `is_totally_unimodular(M; algorithm = :exhaustive)`,
 which also skips steps 2, 5 and 6 for those blocks. It is an independent
 implementation of the search, and every oracle and regression test runs
 through both routes. The matroid-intersection search (`_decompose_matroid`,
@@ -446,11 +446,15 @@ pass of the search far more. On the hard blocks of the K_n ⊕₃ K_m* family a
 bad entry shows after a median of 130 to 220 pivots (90%: 350 to 650).
 
 It runs from inside the search (`give_up`): after 4, 8, 16, … fixed entries
-(i1, j1) have given no separation, with 64 pivots per entry tried so far.
-A TU block's search has usually succeeded before the first probe (median
-3 entries, 99% within 19 on 1,800 searches of the fuzz family), so TU
-inputs pay about 1%. The hard blocks take 3 to 6 ms on average at 120×118
-instead of 290 ms.
+(i1, j1) have given no separation, with max(64, (m+n)/4) pivots per entry
+tried so far. A pivot costs in proportion to m+n and a fixed entry of the
+search to (m+n)², so the probe stays a fixed small share of the search
+while larger blocks get the longer walk they need (with a flat 64 the
+378×376 case below took 345 ms). A TU block's search has usually succeeded
+before the first probe (median 3 entries, 99% within 19 on 1,800 searches
+of the fuzz family), so TU inputs pay 1 to 2%. The hard blocks take 3 to
+6 ms on average at 120×118 instead of 290 ms, 53 ms at 276×274 instead of
+3.3 s, and 0.1 s at 378×376 instead of 8.3 s (CMR: 65 ms, 2.7 s, 6.8 s).
 
 Things tried and dropped: checking 2×2 submatrices through the changed
 entries after each pivot finds a violation in a third of the pivots but
@@ -707,6 +711,17 @@ to 66×64 can only be checked against the CMR binary:
 builds before commit c17340f3 (October 2026) abort on a few non-TU inputs
 (discopt/cmr issue #115; one such matrix is in the suite as `cmr_abort`),
 so the script needs a build with that fix.
+
+CMR is not always right either. In December 2026, one input in 90,000
+(seed 56, trial 622, 65×62) was TU here and not TU for CMR's decomposition,
+at upstream head 0c42a44d and at the two older commits tried. Shrunk to
+13×18 while the two still disagreed, it is TU by the exact tests here and
+by CMR's own `--algo eulerian` and `--algo partition`; CMR's
+`--no-series-parallel` also calls the 65×62 matrix TU, and its `-N`, asked
+for the violating submatrix, fails. The 13×18 matrix is in the suite as
+`cmr_false_negative`. The fuzz script now settles a disagreement the same
+way on its own (shrink, then the exact test) and only fails if this package
+was the one that was wrong.
 
 ### Review tests (`test/extra_tests.jl`)
 Added from a pre-registration review (October 2026). Every expected answer

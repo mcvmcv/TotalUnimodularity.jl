@@ -255,12 +255,15 @@ function _is_tu_recursive(M::Matrix{Int}, opts::_Options)::Bool
 end
 
 # After how many fruitless fixed entries of the 3-separation search the pivot
-# probe runs: 4, 8, 16, …, each time with 64 pivots per entry tried so far.
-# Measured on the K_n ⊕₃ K_m* family: TU blocks pay about 1% (their search
-# has usually ended before the first probe), and non-TU blocks with no
-# separation are settled in 3 to 6 ms at 120×118, where the search alone
-# takes 290 ms. Probing from the first entry on halves that again but costs
-# TU blocks up to 18%.
+# probe runs: 4, 8, 16, …, each time with max(64, (m+n)/4) pivots per entry
+# tried so far. A pivot costs in proportion to m+n and one fixed entry of
+# the search to (m+n)², so this keeps the probe at a fixed small share of
+# the search, while a larger block gets the longer walk it needs. Measured
+# on the K_n ⊕₃ K_m* family: TU blocks pay 1 to 2% (their search has usually
+# ended before the first probe), and non-TU blocks with no separation are
+# settled in 3 to 6 ms at 120×118 and 0.1 s at 378×376, where the search
+# alone takes 290 ms and 8.3 s. Probing from the first entry on halves that
+# again but costs TU blocks up to 18%.
 _probe_due(t::Int)::Bool = t >= 4 && ispow2(t)
 
 # TU test for a matrix that is already reduced and connected.
@@ -321,7 +324,7 @@ function _is_tu_irreducible(M::Matrix{Int}, opts::_Options)::Bool
         # (a small fraction of the work done so far) looks for a proof of
         # that, which ends the search.
         sep = _find_three_separation(M; give_up = t -> opts.probe && _probe_due(t) &&
-                                                       !_pivot_probe(M, 64t, t))
+                                                       !_pivot_probe(M, max(64, (m + n) ÷ 4) * t, t))
         sep === nothing && return false
         R1, C1 = sep
         R2 = setdiff(1:m, R1)
