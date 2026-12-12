@@ -1,12 +1,5 @@
 # The public constructions: 1-, 2- and 3-sums and the pivot.
 
-# Check that a matrix has r + c ≥ 4. Returns (r, c) if valid.
-function _check_size(A::Matrix{Int})
-    r, c = size(A)
-    r + c < 4 && throw(ArgumentError("The number of rows plus columns of each matrix must be at least four."))
-    return r, c
-end
-
 """
     pivot(M, k)
 
@@ -72,7 +65,9 @@ The 1-sum is the block diagonal matrix:
 If `A` and `B` are both totally unimodular, so is their 1-sum.
 
 # Arguments
-- `A`, `B`: Integer matrices, each with r + c ≥ 4.
+- `A`, `B`: Integer matrices of any size. (Seymour's decomposition theorem
+  uses the sums only for summands with rows + columns ≥ 4; the construction
+  itself does not need that.)
 
 # Example
 ```jldoctest
@@ -88,8 +83,8 @@ julia> one_sum([1 1; 0 1], [1 0; 1 1])
 Schrijver, *Theory of Linear and Integer Programming*, Chapter 20.
 """
 function one_sum(A::Matrix{Int}, B::Matrix{Int})
-    rA, cA = _check_size(A)
-    rB, cB = _check_size(B)
+    rA, cA = size(A)
+    rB, cB = size(B)
     C = zeros(Int, rA + rB, cA + cB)
     C[1:rA,       1:cA      ] = A
     C[rA+1:rA+rB, cA+1:cA+cB] = B
@@ -113,8 +108,10 @@ removed.
 If `A` and `B` are both totally unimodular, so is their 2-sum.
 
 # Arguments
-- `A`, `B`: Integer matrices, each with r + c ≥ 4; `A` with at least one
-  column and `B` with at least one row. An `ArgumentError` is thrown otherwise.
+- `A`, `B`: Integer matrices, `A` with at least one column and `B` with at
+  least one row; an `ArgumentError` is thrown otherwise. (Seymour's
+  decomposition theorem uses the sums only for summands with rows + columns
+  ≥ 4; the construction itself does not need that.)
 
 # Example
 ```jldoctest
@@ -130,8 +127,6 @@ julia> two_sum([1 0 1; 0 1 1], [1 1; 1 0; 0 1])   # a = [1, 1], b = [1, 1]
 Schrijver, *Theory of Linear and Integer Programming*, Chapter 20.
 """
 function two_sum(A::Matrix{Int}, B::Matrix{Int})
-    _check_size(A)
-    _check_size(B)
     size(A, 2) >= 1 ||
         throw(ArgumentError("Matrix A needs at least one column (its last column is a)."))
     size(B, 1) >= 1 ||
@@ -194,8 +189,6 @@ julia> three_sum([1 0 1 1; 0 1 1 1; 1 1 0 1], [1 0 1 0; 1 1 0 1; 1 1 1 1])
 Schrijver, *Theory of Linear and Integer Programming*, Chapter 20.
 """
 function three_sum(A::Matrix{Int}, B::Matrix{Int})
-    _check_size(A)
-    _check_size(B)
     @views begin
         # Am and Bm need at least one row and one column each.
         (size(A, 1) < 2 || size(A, 2) < 3) &&
