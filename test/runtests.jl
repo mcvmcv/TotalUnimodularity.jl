@@ -386,7 +386,10 @@ include("test_cmr.jl")
         @test all(seed -> T_._pivot_probe(P, 2000, seed), 1:20)
         n_hard = 0
         n_caught = 0
-        for trial in 1:400
+        # About one flip in 40 gives such a matrix; how many trials the
+        # first 12 take depends on the random stream, which differs between
+        # Julia versions.
+        for trial in 1:3000
             X = scramble(P)
             k = rand(rng, 1:length(X))
             X[k] = rand(rng, setdiff(-1:1, X[k]))
