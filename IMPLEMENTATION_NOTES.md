@@ -29,7 +29,34 @@ F_2 and their recognition), `linalg.jl` (exact rank and determinant),
 3-separation searches), `filters.jl` (short cycles, Camion's test),
 `oracles.jl` (the exponential tests and `_decompose`) and
 `decomposition.jl` (`is_totally_unimodular` and the recursion). It was one
-2,700-line file until December 2026.
+2,700-line file until December 2026. `sparse.jl` and the package extension
+`ext/TotalUnimodularitySparseArraysExt.jl` are the front end for sparse
+input, below.
+
+### Sparse input is reduced before it is made dense (December 2026)
+The decision procedure works on `Matrix{Int}`, 8 bytes an entry, and sparse
+input used to be converted whole: a 100,000 × 100,000 model needs 80 GB that
+way, whatever its structure. Now a `SparseMatrixCSC` takes
+`_is_tu_csc` (`src/sparse.jl`): the nonzeros are held by column and by row
+(`_Lines`), trivial rows and columns are peeled with the same worklist as
+`_peel_trivial`, equal-or-opposite rows and columns are found by hashing
+their nonzero lists, and the connected blocks of what is left come from a
+search over those lists: all linear in the number of nonzeros. Each block is
+then copied to a dense matrix, smallest first, and tested with
+`_is_tu_recursive`. The answer is the one the dense copy would give; the
+suite compares the two on 1,500 composed matrices and compares the reduced
+size with `_reduce`.
+
+SparseArrays is a weak dependency: the method for `SparseMatrixCSC` (and for
+its adjoint and transpose, which are TU exactly when the parent is) lives in
+the extension and only passes the three arrays of the matrix on, so the code
+in `src/sparse.jl` needs nothing but Base and is tested without the
+extension's help. Stored zeros are skipped.
+
+What this does not change: a connected block is still dense. A 8,000 ×
+24,000 incidence matrix of a connected graph is one block of 1.5 GB.
+Carrying the lists further (the network test already works on row lists)
+would be the next step.
 
 ### Options are passed down, not global
 How the decomposition runs is an `_Options` value handed down the recursion:

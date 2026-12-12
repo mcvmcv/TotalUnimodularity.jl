@@ -482,3 +482,4 @@ include("test_cmr.jl")
 end
 
 include("extra_tests.jl")
+include("sparse_tests.jl")
