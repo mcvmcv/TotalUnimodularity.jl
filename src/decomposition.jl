@@ -119,9 +119,13 @@ const _PARTITION_MAX_DIM = 8
 #    which tries every bipartition (algorithm = :exhaustive).
 #  * partition_max_dim: see _PARTITION_MAX_DIM. The tests set it to 0 to
 #    compare the search route with the exact test on small matrices.
+#  * probe: run the pivot probe during the 3-separation search (see
+#    _is_tu_irreducible). The tests turn it off to check that the search on
+#    its own reaches the same answers.
 Base.@kwdef struct _Options
     exhaustive::Bool = false
     partition_max_dim::Int = _PARTITION_MAX_DIM
+    probe::Bool = true
 end
 
 """
@@ -249,6 +253,15 @@ function _is_tu_recursive(M::Matrix{Int}, opts::_Options)::Bool
     return _is_tu_irreducible(M, opts)
 end
 
+# After how many fruitless fixed entries of the 3-separation search the pivot
+# probe runs: 4, 8, 16, …, each time with 64 pivots per entry tried so far.
+# Measured on the K_n ⊕₃ K_m* family: TU blocks pay about 1% (their search
+# has usually ended before the first probe), and non-TU blocks with no
+# separation are settled in 3 to 6 ms at 120×118, where the search alone
+# takes 290 ms. Probing from the first entry on halves that again but costs
+# TU blocks up to 18%.
+_probe_due(t::Int)::Bool = t >= 4 && ispow2(t)
+
 # TU test for a matrix that is already reduced and connected.
 function _is_tu_irreducible(M::Matrix{Int}, opts::_Options)::Bool
     _is_network_matrix(M) && return true
@@ -301,8 +314,13 @@ function _is_tu_irreducible(M::Matrix{Int}, opts::_Options)::Bool
         # M is reduced, connected, has no 2-separation and is neither a
         # network matrix, the transpose of one, nor F_1/F_2. By Seymour's
         # theorem it is then TU only if it has a 3-separation, and
-        # _find_three_separation is exhaustive.
-        sep = _find_three_separation(M)
+        # _find_three_separation is exhaustive. On a TU block it finds one
+        # within the first few fixed entries; when it has not after 4, 8,
+        # 16, … of them, the block is probably not TU, and a pivot probe
+        # (a small fraction of the work done so far) looks for a proof of
+        # that, which ends the search.
+        sep = _find_three_separation(M; give_up = t -> opts.probe && _probe_due(t) &&
+                                                       !_pivot_probe(M, 64t, t))
         sep === nothing && return false
         R1, C1 = sep
         R2 = setdiff(1:m, R1)

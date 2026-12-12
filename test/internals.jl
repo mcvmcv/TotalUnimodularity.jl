@@ -534,6 +534,34 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
         @test sum(size(long)) ÷ 4 <= length(R1) + length(C1) <= 3 * sum(size(long)) ÷ 4
     end
 
+    @testset "_pivot_in_place!" begin
+        rng = MersenneTwister(77)
+        R = Int[]; C = Int[]
+        for _ in 1:300
+            M = rand(rng, -1:1, rand(rng, 1:6), rand(rng, 1:6))
+            nz = findall(!iszero, M)
+            isempty(nz) && continue
+            i, j = Tuple(rand(rng, nz))
+            # The public pivot works on the leading entry; move (i, j) there.
+            rows = [i; setdiff(1:size(M, 1), i)]; cols = [j; setdiff(1:size(M, 2), j)]
+            want = pivot(M[rows, cols], 1)
+            want[:, 1] .*= -1                       # the in-place form negates column j
+            P = copy(M)
+            ok = TotalUnimodularity._pivot_in_place!(P, i, j, R, C)
+            @test ok == all(x -> abs(x) <= 1, want)
+            ok && @test P[rows, cols] == want
+        end
+        # A 2×2 block with determinant ±2 becomes an entry ±2.
+        @test !TotalUnimodularity._pivot_in_place!([1 1; -1 1], 1, 1, R, C)
+        @test !TotalUnimodularity._pivot_probe([1 1; -1 1], 1, 1)
+        # Never on a TU matrix.
+        for M in (F_1, F_2, network_matrix, M3, Matrix{Int}(network_matrix'))
+            @test all(seed -> TotalUnimodularity._pivot_probe(M, 500, seed), 1:50)
+        end
+        @test TotalUnimodularity._pivot_probe(zeros(Int, 3, 3), 10, 1)
+        @test TotalUnimodularity._pivot_probe(ones(Int, 1, 4), 10, 1)
+    end
+
     @testset "_find_three_separation" begin
         # Brute force: is there any split of rows ∪ columns into two sides of
         # at least four elements each with rank(B) + rank(C) ≤ 2?

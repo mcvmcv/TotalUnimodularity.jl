@@ -383,6 +383,12 @@ With `accept`, only splits for which `accept(R1, C1)` holds are returned.
 The search then stays sound but is no longer exhaustive: for each choice of
 fixed elements only some of the closed sets are offered to `accept`.
 
+`give_up(t)` is called when the first `t` choices of (i1, j1) have given no
+separation, and the search ends with `nothing` if it returns `true`. The
+caller uses it to stop once it has learnt by other means that `M` is not TU
+(see `_pivot_probe`); `nothing` then no longer means that there is no
+separation.
+
 Write B = M[R1, C2] and C = M[R2, C1]. The sides can be named so that B
 contains an edge (i1, j1) of a spanning tree of the support graph, because
 some tree edge joins the two sides. Two kinds of split remain.
@@ -431,8 +437,8 @@ earlier pass then covers, or defers in turn to a still earlier one. That
 halves the work when there is no separation.
 """
 function _find_three_separation(M::Matrix{Int}; accept::A = (R1, C1) -> true,
-                                exhaustive::Bool = false
-                                )::Union{Nothing, Tuple{Vector{Int}, Vector{Int}}} where {A}
+                                exhaustive::Bool = false, give_up::G = t -> false
+                                )::Union{Nothing, Tuple{Vector{Int}, Vector{Int}}} where {A, G}
     m, n = size(M)
     (m + n < 8 || m < 2 || n < 2) && return nothing
     N = m + n
@@ -475,6 +481,7 @@ function _find_three_separation(M::Matrix{Int}; accept::A = (R1, C1) -> true,
     done_before(i2, j2, t1) = !exhaustive && 0 < turn[i2, j2] < t1
 
     @inbounds for (t1, (i1, j1)) in enumerate(pivots)
+        give_up(t1 - 1) && return nothing
         p = M[i1, j1]
 
         # ── rank B = rank C = 1: (i2, j2) a nonzero of C, i2 on side 2, j2 on

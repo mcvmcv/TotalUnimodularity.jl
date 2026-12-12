@@ -316,6 +316,9 @@ include("test_cmr.jl")
         # size: pivots, deletions and entry flips of the small members.
         base = [scramble(three_sum(A_Kn(n), B_Km(m))) for (n, m) in ((5, 5), (6, 5), (6, 6))]
         search_route = TotalUnimodularity._Options(partition_max_dim = 0)
+        # ... and without the pivot probe, so that "no separation" is
+        # reached by the search itself.
+        search_only = TotalUnimodularity._Options(partition_max_dim = 0, probe = false)
         n_bad = 0
         n_tu = 0
         n_total = 1500
@@ -335,13 +338,44 @@ include("test_cmr.jl")
             end
             want = TotalUnimodularity._tu_partition(M)
             n_tu += want
-            if TotalUnimodularity._is_tu_recursive(M, search_route) != want
+            if TotalUnimodularity._is_tu_recursive(M, search_route) != want ||
+               TotalUnimodularity._is_tu_recursive(M, search_only) != want
                 n_bad += 1
                 @warn "DISAGREEMENT" trial M want
             end
         end
         @test n_bad == 0
         @test n_total ÷ 4 < n_tu < 3 * n_total ÷ 4
+
+        # The pivot probe (`_pivot_probe`) on larger members, 36×34: with
+        # and without it the answer is the same, it never fires on a TU
+        # matrix, and it does fire on the matrices it is there for — not TU,
+        # yet past the short-cycle filter and Camion's test.
+        T_ = TotalUnimodularity
+        with_probe = T_._Options()
+        without = T_._Options(probe = false)
+        P = scramble(three_sum(A_Kn(9), B_Km(9)))
+        for _ in 1:6; P = rand_pivot(P); end
+        @test T_._is_tu_recursive(P, without)
+        @test all(seed -> T_._pivot_probe(P, 2000, seed), 1:20)
+        n_hard = 0
+        n_caught = 0
+        for trial in 1:400
+            X = scramble(P)
+            k = rand(rng, 1:length(X))
+            X[k] = rand(rng, setdiff(-1:1, X[k]))
+            want = T_._is_tu_recursive(X, without)
+            @test T_._is_tu_recursive(X, with_probe) == want
+            if want
+                @test T_._pivot_probe(X, 500, trial)
+            elseif T_._tu_short_cycles(X) && T_._camion_violation(X) === nothing
+                n_hard += 1
+                n_caught += !T_._pivot_probe(X, 4000, trial)
+            end
+            n_hard == 12 && break
+        end
+        @test n_hard == 12
+        @test n_caught >= 10
     end
 
     # An exception inside is_totally_unimodular fails these tests: it is a

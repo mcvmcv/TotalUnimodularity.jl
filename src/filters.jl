@@ -181,3 +181,78 @@ function _tu_short_cycles(M::Matrix{Int}; budget::Int = typemax(Int))::Bool
     end
     true
 end
+
+# A small deterministic generator (xorshift64) for the pivot probe, so that
+# the package needs no Random and gives the same answer in the same time on
+# every run.
+@inline function _xorshift(s::UInt64)::UInt64
+    s ⊻= s >> 12; s ⊻= s << 25; s ⊻= s >> 27
+    s
+end
+@inline _draw(s::UInt64, n::Int)::Int = Int(((s * 0x2545f4914f6cdd1d) >> 33) % UInt64(n)) + 1
+
+# Pivot M in place on its nonzero entry (i, j): with M = [ε c; b D] in that
+# position the result is [ε εc; -εb D - εbc], Schrijver's pivot with column
+# j negated, which changes no subdeterminant's absolute value. Returns
+# `false`, leaving M half-updated, as soon as an entry outside {-1, 0, 1}
+# appears. `R` and `C` are buffers.
+function _pivot_in_place!(M::Matrix{Int}, i::Int, j::Int, R::Vector{Int}, C::Vector{Int})::Bool
+    m, n = size(M)
+    p = M[i, j]
+    empty!(R); empty!(C)
+    @inbounds for r in 1:m; (r != i && M[r, j] != 0) && push!(R, r); end
+    @inbounds for c in 1:n; (c != j && M[i, c] != 0) && push!(C, c); end
+    @inbounds for c in C
+        t = p * M[i, c]
+        for r in R
+            x = M[r, c] - M[r, j] * t
+            M[r, c] = x
+            -1 <= x <= 1 || return false
+        end
+    end
+    @inbounds for c in C; M[i, c] *= p; end
+    @inbounds for r in R; M[r, j] *= -p; end
+    true
+end
+
+"""
+    _pivot_probe(M, K, seed)
+
+Look for a proof that `M` (entries in {-1, 0, 1}) is not TU by pivoting:
+`false` if one is found within `K` pivots, `true` otherwise, which says
+nothing.
+
+Pivoting keeps a TU matrix TU, so an entry outside {-1, 0, 1} in any matrix
+reached by pivots proves that `M` is not TU. Conversely a matrix that is not
+TU has a square submatrix with determinant ±2; pivots inside it shrink it,
+and the last one turns a 2×2 submatrix with determinant ±2 into an entry
+±2. The pivots here are a random walk, each on a nonzero entry of a row
+drawn at random. Nothing guarantees that the walk meets a violation, but on
+non-TU blocks with no 3-separation, where the separation search has to try
+every pair of fixed entries, it typically does within a few hundred pivots,
+each costing about as much as one row operation.
+
+`seed` selects the walk; the result is the same on every run.
+"""
+function _pivot_probe(M::Matrix{Int}, K::Int, seed::Int)::Bool
+    m, n = size(M)
+    (m < 2 || n < 2) && return true
+    P = copy(M)
+    R = Int[]; C = Int[]
+    s = _xorshift(0x9e3779b97f4a7c15 ⊻ (UInt64(seed) * 0xbf58476d1ce4e5b9))
+    @inbounds for _ in 1:K
+        s = _xorshift(s)
+        i = _draw(s, m)
+        s = _xorshift(s)
+        j0 = _draw(s, n)
+        j = 0
+        for k in 0:n-1                       # first nonzero of row i from column j0 on
+            c = j0 + k
+            c > n && (c -= n)
+            P[i, c] != 0 && (j = c; break)
+        end
+        j == 0 && continue
+        _pivot_in_place!(P, i, j, R, C) || return false
+    end
+    true
+end

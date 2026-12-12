@@ -261,7 +261,9 @@ of a few thousand inputs; see "Structured fuzz" under Testing.
    ahead beyond: 4 ms against 6 ms at 15×13, 0.7 ms against 0.6 s at 21×19;
 6. `_find_three_separation` (see below). No separation means not TU, by
    Seymour's theorem; otherwise `_apply_decomposition` handles the split
-   (Case 4 directly, Cases 5/6 through a pivot).
+   (Case 4 directly, Cases 5/6 through a pivot). While the search runs,
+   the pivot probe looks for a quicker proof that the block is not TU (see
+   "Pivot probe" below).
 
 Until October 2026 step 6 did not exist: blocks up to min-dimension 24 went
 to `_tu_partition` (about 13 s at 22, exponential), and larger ones to the
@@ -414,6 +416,43 @@ separation" is reported as "not TU". The unit test compares against
 brute-force enumeration of all splits on small matrices, and
 `exhaustive = true` (every candidate for (i2, j2)) is kept as a second
 implementation to compare with.
+
+### Pivot probe during the 3-separation search (December 2026)
+A block that is not TU and has no 3-separation is the search's worst case:
+"none" is only known after every pair of fixed entries has been tried,
+about (m+n)² passes. What is left for it after the short-cycle filter and
+Camion's test are blocks whose support has no TU signing (issue #10). CMR
+was about 2× ahead on those in October 2026 and 4× ahead with its December
+2026 version (65 ms against 290 ms at 120×118).
+
+`_pivot_probe` finds most of them much sooner. Pivoting keeps a TU matrix
+TU, so an entry outside {-1, 0, 1} in a pivoted matrix proves the block is
+not TU; and a violating submatrix of any size is brought down to such an
+entry by pivots inside it. The probe is a random walk of pivots (a row
+drawn at random, then a nonzero entry of it), done in place, stopping at
+the first bad entry. A pivot costs about as much as one row operation, a
+pass of the search far more. On the hard blocks of the K_n ⊕₃ K_m* family a
+bad entry shows after a median of 130 to 220 pivots (90%: 350 to 650).
+
+It runs from inside the search (`give_up`): after 4, 8, 16, … fixed entries
+(i1, j1) have given no separation, with 64 pivots per entry tried so far.
+A TU block's search has usually succeeded before the first probe (median
+3 entries, 99% within 19 on 1,800 searches of the fuzz family), so TU
+inputs pay about 1%. The hard blocks take 3 to 6 ms on average at 120×118
+instead of 290 ms.
+
+Things tried and dropped: checking 2×2 submatrices through the changed
+entries after each pivot finds a violation in a third of the pivots but
+costs 15 to 50 times more per pivot, because a few rows fill in and
+dominate; choosing pivots for low fill-in keeps the walk local and it then
+misses (with the best of 16 candidates it found nothing at 36×34).
+
+The probe proves "not TU" or proves nothing. When it finds nothing the
+search runs to the end as before, so the worst case is unchanged in
+principle; an input built to defeat this walk would still cost the full
+search. The generator is a fixed xorshift, so answers and timings are
+reproducible. The suite runs the forced-search fuzz with the probe on and
+off (`_Options(probe = false)`) against the exact test.
 
 ### Cases 5/6 carry the split through the pivot
 A pivot on a nonzero of B exchanges the roles of its row and its column. The
