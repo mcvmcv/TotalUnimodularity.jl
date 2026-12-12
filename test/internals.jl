@@ -607,6 +607,9 @@ const non_network_tu = [1 1 0 0 1; 0 0 1 1 1; 1 0 1 0 1; 0 1 0 1 1]
             _find_two_separation(M) === nothing || continue
 
             sep = _find_three_separation(M)
+            # Trying every second fixed entry, not only those the spanning
+            # forest leaves, must agree on whether there is one.
+            @test (_find_three_separation(M; exhaustive = true) === nothing) == (sep === nothing)
             if sep === nothing
                 n_none += 1
                 @test !has_three_separation(M)

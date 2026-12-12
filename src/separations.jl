@@ -255,32 +255,31 @@ function _find_two_separation(M::Matrix{Int})::Union{Nothing, Tuple{Vector{Int},
     return nothing
 end
 
-# After _rule_sccs!: a set of nodes that is closed under the edges, has at
-# least `lo` and at most `hi` nodes and satisfies `accept`, as a vector, or
-# `nothing` if none is found. Prefixes of `w.order` are tried first, nearest
-# to the middle of the range first. If no prefix fits, all unions of
-# components are checked, provided there are at most 12 components: with
-# lo = 2 and hi two less than the number of nodes, as _find_three_separation
-# calls it, a miss means every prefix has 1 node or all but 1, so there are
-# at most three.
+# After _rule_sccs!: a set of nodes that is closed under the edges and has
+# at least `lo` and at most `hi` nodes, as a vector, or `nothing` if there
+# is none. A prefix of `w.order` is taken if one fits, the one nearest to
+# the middle of the range. If none fits, all unions of components are
+# checked. With lo = 2 and hi two less than the number of nodes, as
+# _find_three_separation calls it, that only happens when every prefix has
+# 1 node or all but 1, so with at most three components; other bounds could
+# leave more, and beyond 12 components this throws rather than give an
+# answer that might be wrong.
 function _closed_set(w::_SccWork, g::_RuleGraph, m::Int, n::Int, skip::Vector{Bool},
-                     lo::Int, hi::Int, accept::H) where {H}
+                     lo::Int, hi::Int)::Union{Nothing, Vector{Int}}
     order, ends = w.order, w.ends
     lo > hi && return nothing
     k = length(ends)
     k < 2 && return nothing                  # strongly connected
-    if any(e -> lo <= e <= hi, ends)
-        fits = [e for e in ends if lo <= e <= hi]
-        for e in sort!(fits; by = e -> abs(2e - lo - hi))
-            set = order[1:e]
-            accept(set) && return set
-        end
-        return nothing
+    best = 0
+    for e in ends
+        lo <= e <= hi || continue
+        (best == 0 || abs(2e - lo - hi) < abs(2best - lo - hi)) && (best = e)
     end
+    best > 0 && return order[1:best]
 
     # No prefix fits. Unions of components that are not prefixes can still be
     # closed (two components with no edge between them, say).
-    k > 12 && return nothing
+    k <= 12 || error("_closed_set: $k components and no prefix in range $lo:$hi")
     comp = zeros(Int, m + n)
     let c = 1
         for (pos, v) in enumerate(order)
@@ -311,10 +310,22 @@ function _closed_set(w::_SccWork, g::_RuleGraph, m::Int, n::Int, skip::Vector{Bo
             succ[c] & ~mask == 0 || (closed = false; break)
         end
         (closed && lo <= total <= hi) || continue
-        set = [v for v in order if (mask >> (comp[v] - 1)) & 1 == 1]
-        accept(set) && return set
+        return [v for v in order if (mask >> (comp[v] - 1)) & 1 == 1]
     end
     nothing
+end
+
+# One pass of _find_three_separation: with the four fixed rows and columns
+# left out, a closed set of `g` with at least 2 nodes that leaves at least 2
+# out, or `nothing`.
+function _fixed_pass!(w::_SccWork, g::_RuleGraph, m::Int, n::Int, skip::Vector{Bool},
+                      i1::Int, j1::Int, i2::Int, j2::Int)::Union{Nothing, Vector{Int}}
+    @inbounds skip[i1] = skip[i2] = skip[m + j1] = skip[m + j2] = true
+    _rule_sccs!(w, g, m, n, skip)
+    # One component (the usual outcome when there is no separation): no set.
+    set = length(w.ends) >= 2 ? _closed_set(w, g, m, n, skip, 2, m + n - 6) : nothing
+    @inbounds skip[i1] = skip[i2] = skip[m + j1] = skip[m + j2] = false
+    set
 end
 
 # Spanning forest of the bipartite graph on the rows other than `i0` and the
@@ -367,7 +378,7 @@ function _spread(v::Vector{T}) where {T}
 end
 
 """
-    _find_three_separation(M; accept = (R1, C1) -> true)
+    _find_three_separation(M)
 
 Search for a 3-separation of `M`: a split of the rows into R1 ∪ R2 and the
 columns into C1 ∪ C2, each side holding at least four rows-plus-columns, with
@@ -378,10 +389,6 @@ Returns `(R1, C1)` as sorted index vectors, or `nothing` if there is none.
 `M` must have entries in {-1, 0, 1}, be connected and have no 2-separation
 (so the rank sum of a split with four elements on each side is never less
 than 2).
-
-With `accept`, only splits for which `accept(R1, C1)` holds are returned.
-The search then stays sound but is no longer exhaustive: for each choice of
-fixed elements only some of the closed sets are offered to `accept`.
 
 `give_up(t)` is called when the first `t` choices of (i1, j1) have given no
 separation, and the search ends with `nothing` if it returns `true`. The
@@ -436,9 +443,9 @@ the two exchanged it describes the same pair of fixed entries, which the
 earlier pass then covers, or defers in turn to a still earlier one. That
 halves the work when there is no separation.
 """
-function _find_three_separation(M::Matrix{Int}; accept::A = (R1, C1) -> true,
-                                exhaustive::Bool = false, give_up::G = t -> false
-                                )::Union{Nothing, Tuple{Vector{Int}, Vector{Int}}} where {A, G}
+function _find_three_separation(M::Matrix{Int}; exhaustive::Bool = false,
+                                give_up::G = t -> false
+                                )::Union{Nothing, Tuple{Vector{Int}, Vector{Int}}} where {G}
     m, n = size(M)
     (m + n < 8 || m < 2 || n < 2) && return nothing
     N = m + n
@@ -446,7 +453,6 @@ function _find_three_separation(M::Matrix{Int}; accept::A = (R1, C1) -> true,
     skip = zeros(Bool, N)
     row_sup = [findall(!iszero, @view M[r, :]) for r in 1:m]
     col_sup = [findall(!iszero, @view M[:, c]) for c in 1:n]
-    hi = N - 6                               # nodes: N - 4; at least 2 stay out
     rows_of(set) = [v for v in set if v <= m]
     cols_of(set) = [v - m for v in set if v > m]
 
@@ -529,15 +535,8 @@ function _find_three_separation(M::Matrix{Int}; accept::A = (R1, C1) -> true,
                 end
             end)
 
-            skip[i1] = skip[i2] = skip[m + j1] = skip[m + j2] = true
-            _rule_sccs!(w, g1, m, n, skip)
-            set = nothing
-            if length(w.ends) >= 2               # not strongly connected
-                side = set -> (sort!([i1; rows_of(set)]), sort!([j2; cols_of(set)]))
-                set = _closed_set(w, g1, m, n, skip, 2, hi, set -> accept(side(set)...))
-                set !== nothing && return side(set)
-            end
-            skip[i1] = skip[i2] = skip[m + j1] = skip[m + j2] = false
+            set = _fixed_pass!(w, g1, m, n, skip, i1, j1, i2, j2)
+            set === nothing || return (sort!([i1; rows_of(set)]), sort!([j2; cols_of(set)]))
             _restore!(g1.collo, g1.colhi, saved, row_sup[i2])
         end
 
@@ -592,15 +591,8 @@ function _find_three_separation(M::Matrix{Int}; accept::A = (R1, C1) -> true,
                 end
             end)
 
-            skip[i1] = skip[i2] = skip[m + j1] = skip[m + j2] = true
-            _rule_sccs!(w, g2, m, n, skip)
-            set = nothing
-            if length(w.ends) >= 2               # not strongly connected
-                side = set -> (sort!([i1; i2; rows_of(set)]), sort!(cols_of(set)))
-                set = _closed_set(w, g2, m, n, skip, 2, hi, set -> accept(side(set)...))
-                set !== nothing && return side(set)
-            end
-            skip[i1] = skip[i2] = skip[m + j1] = skip[m + j2] = false
+            set = _fixed_pass!(w, g2, m, n, skip, i1, j1, i2, j2)
+            set === nothing || return (sort!([i1; i2; rows_of(set)]), sort!(cols_of(set)))
             _restore!(g2.rowlo, g2.rowhi, saved, S_col)
         end
     end
