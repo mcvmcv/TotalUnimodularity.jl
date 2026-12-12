@@ -34,15 +34,13 @@ function cmr(M)
     f = tempname(); open(f, "w") do io
         println(io, size(M, 1), " ", size(M, 2)); for r in eachrow(M); println(io, join(r, " ")); end
     end
-    for opts in (String[], ["--no-simple-3-sepa"])
-        out = try read(`bash -c "$CMR $f --stats $(join(opts, " ")) 2>&1"`, String) catch e; "" end
-        ans = occursin("IS totally", out) ? true : occursin("IS NOT", out) ? false : nothing
-        ans === nothing && continue
-        t = 0.0
-        for l in split(out, '\n'); m = match(r"(seymour|camion) total: \d+ in ([0-9.]+) seconds", l); m === nothing || (t += parse(Float64, m.captures[2])); end
-        rm(f); return ans, t
-    end
-    rm(f); (nothing, NaN)
+    out = try read(`bash -c "$CMR $f --stats 2>&1"`, String) catch e; "" end
+    rm(f)
+    ans = occursin("IS totally", out) ? true : occursin("IS NOT", out) ? false : nothing
+    ans === nothing && return (nothing, NaN)
+    t = 0.0
+    for l in split(out, '\n'); m = match(r"(seymour|camion) total: \d+ in ([0-9.]+) seconds", l); m === nothing || (t += parse(Float64, m.captures[2])); end
+    return ans, t
 end
 rng = MersenneTwister(11)
 scramble(M) = (M = M[randperm(rng, size(M, 1)), randperm(rng, size(M, 2))]; M .* rand(rng, (-1, 1), size(M, 1)) .* rand(rng, (-1, 1), 1, size(M, 2)))

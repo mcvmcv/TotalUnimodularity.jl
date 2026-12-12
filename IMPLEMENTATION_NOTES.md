@@ -627,9 +627,9 @@ against `_tu_partition` with `_Options(partition_max_dim = 0)`, which forces the
 search route at every size (1500 inputs in the suite). Members from 21×19
 to 66×64 can only be checked against the CMR binary:
 `benchmark/fuzz_cmr.jl`, not in the suite because it needs that binary. CMR
-with default options aborts on a few non-TU inputs (reported upstream,
-October 2026; one such matrix is in the suite as `cmr_abort`), so the
-script repeats a failed run with `--no-simple-3-sepa`.
+builds before commit c17340f3 (October 2026) abort on a few non-TU inputs
+(discopt/cmr issue #115; one such matrix is in the suite as `cmr_abort`),
+so the script needs a build with that fix.
 
 ### Review tests (`test/extra_tests.jl`)
 Added from a pre-registration review (October 2026). Every expected answer
