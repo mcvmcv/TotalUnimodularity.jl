@@ -18,7 +18,8 @@ false
 
 Any `AbstractMatrix` of real numbers is accepted (integers, `Bool`,
 `Float64`, `Rational`, sparse matrices, views); entries outside {-1, 0, 1}
-give `false`. A `SparseMatrixCSC` is reduced, split into connected blocks
+give `false`. When the answer is `false`, [`find_violation`](@ref) returns a
+square submatrix whose determinant shows it. A `SparseMatrixCSC` is reduced, split into connected blocks
 and tested for network matrices on its nonzeros; only blocks that are not
 network matrices are made dense. The `algorithm` keyword selects one of several
 independent exact methods, used for verification; see

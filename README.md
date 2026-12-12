@@ -10,11 +10,12 @@ See [total unimodularity](https://en.wikipedia.org/wiki/Unimodular_matrix#Total_
 
 > **Note:** every step on the default route is polynomial, but with a higher
 > degree than the best known algorithms, and an exact exponential-time test
-> is kept for very small blocks and as a fallback. On the hardest large
-> inputs the [CMR](https://github.com/discopt/cmr) C library is still
-> faster, and it can return the decomposition and certificates, where this
-> package only answers yes or no; see [Performance](#performance) for
-> measured limits and the comparison.
+> is kept for very small blocks and as a fallback. The
+> [CMR](https://github.com/discopt/cmr) C library implements a faster
+> algorithm in the worst case and can also return the decomposition; this
+> package answers yes or no and, for a matrix that is not TU, returns a
+> violating submatrix. See [Performance](#performance) for measured limits
+> and the comparison.
 
 ## What is Total Unimodularity?
 
@@ -57,6 +58,23 @@ M = [1  0  1  0
 
 is_totally_unimodular(M)   # true
 ```
+
+### A certificate when the answer is no
+
+`find_violation` returns `nothing` for a TU matrix and otherwise the rows
+and columns of a square submatrix whose determinant is not -1, 0 or 1, so
+the answer can be checked with one determinant:
+
+```julia
+M = [1 1 0 1; 1 0 1 0; 0 1 1 0]
+rows, cols = find_violation(M)     # ([1, 2, 3], [1, 2, 3])
+det(M[rows, cols])                 # -2.0  (using LinearAlgebra)
+```
+
+The submatrix is a smallest one: dropping any of its rows or columns leaves
+a TU matrix. It costs between one and a few times a plain test: 0.2 s on a
+378×376 matrix whose violation is a 4×4 submatrix that the quick checks
+miss, where the test alone takes 0.12 s.
 
 ### Other algorithms (for verification)
 
@@ -192,8 +210,9 @@ exponential wall.
 
 [CMR](https://github.com/discopt/cmr) is a C library with a polynomial-time
 implementation of the full Seymour decomposition, a simplified version of
-Truemper's algorithm. It can also return the decomposition tree and
-certificates, where this package only answers yes or no. On the TU matrices
+Truemper's algorithm. It can also return the decomposition tree, where this
+package only answers yes or no and returns a violating submatrix when the
+answer is no. On the TU matrices
 below the two are within a small factor of each other in either direction,
 apart from the smallest, where CMR's fixed cost per call shows. On the
 non-TU matrices this package is faster, by one to two orders of magnitude
@@ -310,7 +329,7 @@ The non-TU matrices are of two kinds, and a different check settles each:
   finds nothing costs that much.
 
 So: this package is a reasonable choice at these sizes and needs no C
-toolchain. Use CMR when you need the decomposition or a certificate, or at
+toolchain. Use CMR when you need the decomposition itself, or at
 sizes beyond those measured here.
 
 Rank computations avoid floating-point SVD entirely: the hot paths use

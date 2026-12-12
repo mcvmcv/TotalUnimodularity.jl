@@ -147,7 +147,14 @@ short paths of the support graph, which on a sparse matrix is far less than
 the O(m³n) of the triple-row enumeration. With a budget the walk gives up
 after about that many steps.
 """
-function _tu_short_cycles(M::Matrix{Int}; budget::Int = typemax(Int))::Bool
+_tu_short_cycles(M::Matrix{Int}; budget::Int = typemax(Int))::Bool =
+    _short_cycle_violation(M; budget) === nothing
+
+# The search behind `_tu_short_cycles`: the rows and columns of a 2×2 or 3×3
+# submatrix with determinant ±2, or `nothing` if there is none or the budget
+# ran out first.
+function _short_cycle_violation(M::Matrix{Int}; budget::Int = typemax(Int)
+                                )::Union{Nothing, Tuple{Vector{Int}, Vector{Int}}}
     m, n = size(M)
     row_sup = [findall(!iszero, @view M[r, :]) for r in 1:m]
     col_sup = [findall(!iszero, @view M[:, c]) for c in 1:n]
@@ -158,9 +165,10 @@ function _tu_short_cycles(M::Matrix{Int}; budget::Int = typemax(Int))::Bool
         for c2 in row_sup[r2]
             work -= 1
             (c2 > c1 && M[r1, c2] != 0) || continue
-            mod(M[r1, c1] + M[r2, c1] + M[r2, c2] + M[r1, c2], 4) == 2 && return false
+            mod(M[r1, c1] + M[r2, c1] + M[r2, c2] + M[r1, c2], 4) == 2 &&
+                return ([r1, r2], [c1, c2])
         end
-        work < 0 && return true
+        work < 0 && return nothing
     end
     # Chordless 6-cycles r1 c1 r2 c2 r3 c3, r1 the smallest row and c1 < c3.
     @inbounds for r1 in 1:m, c1 in row_sup[r1], r2 in col_sup[c1]
@@ -173,13 +181,13 @@ function _tu_short_cycles(M::Matrix{Int}; budget::Int = typemax(Int))::Bool
                     work -= 1
                     (c3 > c1 && M[r1, c3] != 0 && M[r2, c3] == 0) || continue
                     s = M[r1, c1] + M[r2, c1] + M[r2, c2] + M[r3, c2] + M[r3, c3] + M[r1, c3]
-                    mod(s, 4) == 2 && return false
+                    mod(s, 4) == 2 && return (sort!([r1, r2, r3]), sort!([c1, c2, c3]))
                 end
             end
-            work < 0 && return true
+            work < 0 && return nothing
         end
     end
-    true
+    nothing
 end
 
 # A small deterministic generator (xorshift64) for the pivot probe, so that

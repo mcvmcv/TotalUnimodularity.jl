@@ -4,6 +4,7 @@
 
 ```@docs
 is_totally_unimodular
+find_violation
 ```
 
 ## Constructions

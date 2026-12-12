@@ -469,6 +469,41 @@ search. The generator is a fixed xorshift, so answers and timings are
 reproducible. The suite runs the forced-search fuzz with the probe on and
 off (`_Options(probe = false)`) against the exact test.
 
+### Certificates by shrinking (`find_violation`, December 2026)
+`find_violation(M)` returns `nothing` or the rows and columns of a square
+submatrix with a determinant other than -1, 0, 1 (issue #9).
+`is_totally_unimodular` is unchanged and does not collect anything on its
+way; the certificate is found afterwards, from the outside:
+
+1. an entry other than -1, 0, 1 is a 1×1 violation;
+2. the short-cycle search (`_short_cycle_violation`, which
+   `_tu_short_cycles` now wraps) and Camion's test return their submatrix
+   directly, with determinant ±2;
+3. otherwise, if the matrix is not TU, rows and columns are removed while
+   what is left stays not TU: delta debugging over the rows and columns
+   together, large chunks first. Whenever the remainder has shrunk by a
+   quarter, step 2 is tried on it again.
+
+What is left when no single row or column can go is not TU while every
+proper submatrix of it is, so it is itself the only violating square
+submatrix: it is square, and its determinant is ±2 (Camion). The code does
+not rely on that: it checks the shape and the determinant and throws if
+they are wrong.
+
+Measured, it costs between one and four times a plain test, also on the
+blocks that the quick checks miss (120×118: 16 to 29 ms against 12 ms;
+378×376: 0.20 s against 0.12 s), because the first halvings discard most of
+the matrix and the later tests are on small ones. The violations found on
+the benchmark family are 4×4 to 7×7.
+
+The alternative is to produce the certificate inside the decomposition, as
+CMR does. That would mean carrying row and column indices through every
+reduction, sum and pivot, and mapping a violation of a pivoted piece back
+to the original matrix; the shrinking needs none of it and cannot return a
+wrong certificate without the final determinant check catching it. The
+search only indexes the matrix with index vectors and calls
+`is_totally_unimodular`, so sparse input stays sparse until it is small.
+
 ### Cases 5/6 carry the split through the pivot
 A pivot on a nonzero of B exchanges the roles of its row and its column. The
 same split of the matroid's elements, with the pivot row now on side 2 and

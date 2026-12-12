@@ -6,7 +6,7 @@ using PrecompileTools: @setup_workload, @compile_workload
 import LinearAlgebra
 
 # Public API
-export is_totally_unimodular
+export is_totally_unimodular, find_violation
 export one_sum, two_sum, three_sum
 export pivot
 export F_1, F_2
@@ -21,6 +21,7 @@ include("filters.jl")
 include("oracles.jl")
 include("decomposition.jl")
 include("sparse.jl")
+include("certificate.jl")
 
 # Without this the first call of a session compiles the whole decision
 # procedure, about 14 s. The workload sends one small matrix down each route:
@@ -64,6 +65,9 @@ include("sparse.jl")
             is_totally_unimodular(odd_cycle; algorithm = alg)
         end
         is_totally_unimodular(F_2; algorithm = :exhaustive)
+        find_violation(K33)
+        find_violation(odd_cycle)
+        find_violation(three_sum(A, Bbad))
     end
 end
 

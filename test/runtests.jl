@@ -546,3 +546,4 @@ end
 
 include("extra_tests.jl")
 include("sparse_tests.jl")
+include("violation_tests.jl")
